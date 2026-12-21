@@ -57,14 +57,16 @@ app.use(cors());
 // Webhook payload pre-processor: accepts application/json, text/plain, or raw strings from TradingView
 app.use('/webhook', express.text({ type: ['text/*', 'application/json', '*/*'] }));
 app.use('/webhook', (req, res, next) => {
+  const ct = req.headers['content-type'] || 'none';
   if (typeof req.body === 'string') {
-    let raw = req.body.trim();
+    const raw = req.body.trim();
     if (raw.startsWith('{') || raw.includes('chartRole') || raw.includes('open')) {
       try {
         req.body = JSON.parse(raw);
       } catch (e) {
-        // Fix trailing empty values e.g. "ema9": , or "pp":
-        let sanitized = raw.replace(/:\s*,/g, ': null,');
+        // Fix trailing empty values or unquoted TV na/NaN e.g. "ema9": , or "cs": na
+        let sanitized = raw.replace(/:\s*(na|NaN)\b/gi, ': null');
+        sanitized = sanitized.replace(/:\s*,/g, ': null,');
         sanitized = sanitized.replace(/:\s*(\r?\n|\}|$)/g, ': null$1');
         if (!sanitized.trim().endsWith('}')) sanitized += '\n}';
         // Remove trailing commas before }
@@ -73,13 +75,20 @@ app.use('/webhook', (req, res, next) => {
           req.body = JSON.parse(sanitized);
           console.log('🛠️ Auto-sanitized incoming TradingView webhook payload');
         } catch (err2) {
-          console.warn('⚠️ Could not parse raw webhook body:', raw);
+          console.warn(`⚠️ Could not parse raw webhook body (content-type=${ct}):`, raw.slice(0, 400));
+          req.rawWebhookBody = raw;
           req.body = {};
         }
       }
     } else {
+      console.warn(`⚠️ Non-JSON/empty /webhook dropped (content-type=${ct}, len=${raw.length}):`, raw.slice(0, 400));
+      req.rawWebhookBody = raw;
       req.body = {};
     }
+  } else if (!req.body || typeof req.body !== 'object' || Buffer.isBuffer(req.body)) {
+    const rawStr = Buffer.isBuffer(req.body) ? req.body.toString('utf8').slice(0, 400) : String(req.body);
+    console.warn(`⚠️ Unexpected /webhook body type (type=${typeof req.body}, buf=${Buffer.isBuffer(req.body)}, content-type=${ct}):`, rawStr);
+    req.body = {};
   }
   next();
 });
@@ -233,12 +242,8 @@ wss.on('connection', (ws) => {
 // ─────────────────────────────────────────────
 app.post('/webhook', (req, res) => {
   const body = req.body;
-  console.log('\n🔔 Webhook received:', JSON.stringify(body, null, 2));
-
-  // If this is a 3-Chart Live Candle Alert (has chartRole or OHLC bar data)
-  let liveResult = null;
-  if (body.chartRole || (body.open !== undefined && body.close !== undefined)) {
-    liveResult = liveEngine.handleIncomingAlert(body);
+  if (!body || typeof body !== 'object' || Object.keys(body).length === 0) {
+    return res.status(200).json({ status: 'ok', ignored: true });
   }
 
   let alertName = body.alert || body.message;
@@ -310,35 +315,49 @@ app.post('/webhook', (req, res) => {
     },
   };
 
-  // Update store
-  signalStore.signals.unshift(signal);
-  if (signalStore.signals.length > 100) signalStore.signals.pop();
-  signalStore.lastSignal = signal;
-  signalStore.stats.totalSignals++;
+  // Acknowledge HTTP 200 immediately so TradingView never hits a >3s webhook timeout
+  res.status(200).json({ status: 'ok', signal });
 
-  if (strength === 'EXIT') {
-    signalStore.stats.exitSignals++;
-    signalStore.activeBias = null;
-  } else if (direction === 'BUY') {
-    signalStore.stats.buySignals++;
-    if (tier === 1 || tier === 2) signalStore.activeBias = 'BUY';
-  } else if (direction === 'SELL') {
-    signalStore.stats.sellSignals++;
-    if (tier === 1 || tier === 2) signalStore.activeBias = 'SELL';
-  }
+  // Defer confluence engine evaluation, disk persistence, and broadcasts off the HTTP response critical path
+  setImmediate(() => {
+    try {
+      console.log('\n🔔 Webhook received:', JSON.stringify(body, null, 2));
 
-  // Log enrichment result
-  if (tradeRec) {
-    console.log(`✅ Strike: ${tradeRec.label} | LTP: ${tradeRec.ltp ? '₹' + tradeRec.ltp : 'N/A (options chain not cached yet)'} | Est. Cost: ${tradeRec.estCost ? '₹' + tradeRec.estCost : '—'}`);
-  }
+      if (body.chartRole || (body.open !== undefined && body.close !== undefined)) {
+        liveEngine.handleIncomingAlert(body);
+      }
 
-  // Broadcast to UI
-  broadcast('SIGNAL', signal);
-  if (tier === 1 || strength === 'EXIT') {
-    broadcast('ALERT', { ...signal, requiresAction: true });
-  }
+      // Update store
+      signalStore.signals.unshift(signal);
+      if (signalStore.signals.length > 100) signalStore.signals.pop();
+      signalStore.lastSignal = signal;
+      signalStore.stats.totalSignals++;
 
-  res.json({ status: 'ok', signal });
+      if (strength === 'EXIT') {
+        signalStore.stats.exitSignals++;
+        signalStore.activeBias = null;
+      } else if (direction === 'BUY') {
+        signalStore.stats.buySignals++;
+        if (tier === 1 || tier === 2) signalStore.activeBias = 'BUY';
+      } else if (direction === 'SELL') {
+        signalStore.stats.sellSignals++;
+        if (tier === 1 || tier === 2) signalStore.activeBias = 'SELL';
+      }
+
+      // Log enrichment result
+      if (tradeRec) {
+        console.log(`✅ Strike: ${tradeRec.label} | LTP: ${tradeRec.ltp ? '₹' + tradeRec.ltp : 'N/A (options chain not cached yet)'} | Est. Cost: ${tradeRec.estCost ? '₹' + tradeRec.estCost : '—'}`);
+      }
+
+      // Broadcast to UI
+      broadcast('SIGNAL', signal);
+      if (tier === 1 || strength === 'EXIT') {
+        broadcast('ALERT', { ...signal, requiresAction: true });
+      }
+    } catch (err) {
+      console.error('❌ Async webhook processing error:', err.message);
+    }
+  });
 });
 
 // ─────────────────────────────────────────────
@@ -685,13 +704,15 @@ app.get('/api/waterfall/run', (req, res) => {
     const maxZoneWidth = req.query.maxZoneWidth !== undefined ? parseFloat(req.query.maxZoneWidth) : 20.0;
     const zoneRetracementPct = req.query.zoneRetracementPct !== undefined ? parseFloat(req.query.zoneRetracementPct) : 0.50;
     const stagnationBars = req.query.stagnationBars !== undefined ? parseInt(req.query.stagnationBars, 10) : 10;
+    const stagnationNegWaitBars = req.query.stagnationNegWaitBars !== undefined ? parseInt(req.query.stagnationNegWaitBars, 10) : 2;
+    const blockLateDayNakedCE = false;
     const minConfluence = req.query.minConfluence !== undefined ? parseInt(req.query.minConfluence, 10) : 2;
-    const enableCPRExits = req.query.enableCPRExits !== undefined ? (req.query.enableCPRExits === 'true' || req.query.enableCPRExits === true) : true;
+    const enableCPRExits = req.query.enableCPRExits !== undefined ? (req.query.enableCPRExits === 'true' || req.query.enableCPRExits === true) : false;
     const enableHMVolExit = req.query.enableHMVolExit !== undefined ? (req.query.enableHMVolExit === 'true' || req.query.enableHMVolExit === true) : true;
     const filterFalseRejections = req.query.filterFalseRejections !== undefined ? (req.query.filterFalseRejections === 'true' || req.query.filterFalseRejections === true) : true;
     const enableStrictBull = req.query.enableStrictBull !== undefined ? (req.query.enableStrictBull === 'true' || req.query.enableStrictBull === true) : true;
     const enableStrictBear = req.query.enableStrictBear !== undefined ? (req.query.enableStrictBear === 'true' || req.query.enableStrictBear === true) : true;
-    const enableHammerContinuation = req.query.enableHammerContinuation !== undefined ? (req.query.enableHammerContinuation === 'true' || req.query.enableHammerContinuation === true) : true;
+    const enableHammerContinuation = req.query.enableHammerContinuation !== undefined ? (req.query.enableHammerContinuation === 'true' || req.query.enableHammerContinuation === true) : false;
     const enableCELineBounce = false; // Always disabled
     const enableNifty9EMAAlignment = req.query.enableNifty9EMAAlignment !== undefined ? (req.query.enableNifty9EMAAlignment === 'true' || req.query.enableNifty9EMAAlignment === true) : true;
     const enableCounterBreakoutExit = req.query.enableCounterBreakoutExit !== undefined ? (req.query.enableCounterBreakoutExit === 'true' || req.query.enableCounterBreakoutExit === true) : true;
@@ -706,9 +727,9 @@ app.get('/api/waterfall/run', (req, res) => {
     const cprCeilingBuffer = req.query.cprCeilingBuffer !== undefined ? parseFloat(req.query.cprCeilingBuffer) : 5.0;
     const openingCprBuffer = req.query.openingCprBuffer !== undefined ? parseFloat(req.query.openingCprBuffer) : 8.0;
     const enableSpotCPRConflictFilter = req.query.enableSpotCPRConflictFilter !== undefined ? (req.query.enableSpotCPRConflictFilter === 'true' || req.query.enableSpotCPRConflictFilter === true) : true;
-    const enableOpeningClimaxFilter = req.query.enableOpeningClimaxFilter !== undefined ? (req.query.enableOpeningClimaxFilter === 'true' || req.query.enableOpeningClimaxFilter === true) : true;
+    const enableOpeningClimaxFilter = req.query.enableOpeningClimaxFilter !== undefined ? (req.query.enableOpeningClimaxFilter === 'true' || req.query.enableOpeningClimaxFilter === true) : false;
     const maxClimaxStretch = req.query.maxClimaxStretch !== undefined ? parseFloat(req.query.maxClimaxStretch) : 35.0;
-    const enableBounceExhaustionFilter = req.query.enableBounceExhaustionFilter !== undefined ? (req.query.enableBounceExhaustionFilter === 'true' || req.query.enableBounceExhaustionFilter === true) : true;
+    const enableBounceExhaustionFilter = req.query.enableBounceExhaustionFilter !== undefined ? (req.query.enableBounceExhaustionFilter === 'true' || req.query.enableBounceExhaustionFilter === true) : false;
     const maxBounceUpperWick = req.query.maxBounceUpperWick !== undefined ? parseFloat(req.query.maxBounceUpperWick) : 12.0;
     const maxBounceTwoBarRange = req.query.maxBounceTwoBarRange !== undefined ? parseFloat(req.query.maxBounceTwoBarRange) : 65.0;
     const enableCPRReversalEntry = req.query.enableCPRReversalEntry !== undefined ? (req.query.enableCPRReversalEntry === 'true' || req.query.enableCPRReversalEntry === true) : true;
@@ -717,7 +738,7 @@ app.get('/api/waterfall/run', (req, res) => {
     const enableRMIReclaimEntry = req.query.enableRMIReclaimEntry !== undefined ? (req.query.enableRMIReclaimEntry === 'true' || req.query.enableRMIReclaimEntry === true) : true;
     const enableCandleBTrendBreakout = req.query.enableCandleBTrendBreakout !== undefined ? (req.query.enableCandleBTrendBreakout === 'true' || req.query.enableCandleBTrendBreakout === true) : true;
     const maxCandleBTrendSLDist = req.query.maxCandleBTrendSLDist !== undefined ? parseFloat(req.query.maxCandleBTrendSLDist) : 20.0;
-    const enableCELineWickBreakout = req.query.enableCELineWickBreakout !== undefined ? (req.query.enableCELineWickBreakout === 'true' || req.query.enableCELineWickBreakout === true) : true;
+    const enableCELineWickBreakout = req.query.enableCELineWickBreakout !== undefined ? (req.query.enableCELineWickBreakout === 'true' || req.query.enableCELineWickBreakout === true) : false;
     const maxCELineWickBreakoutSLDist = req.query.maxCELineWickBreakoutSLDist !== undefined ? parseFloat(req.query.maxCELineWickBreakoutSLDist) : 45.0;
     const enableDeadCatBounceGuard = req.query.enableDeadCatBounceGuard !== undefined ? (req.query.enableDeadCatBounceGuard === 'true' || req.query.enableDeadCatBounceGuard === true) : true;
     const enableMacroRegimeInflection = req.query.enableMacroRegimeInflection !== undefined ? (req.query.enableMacroRegimeInflection === 'true' || req.query.enableMacroRegimeInflection === true) : false;
@@ -727,10 +748,21 @@ app.get('/api/waterfall/run', (req, res) => {
     const maxConsecutiveLosses = req.query.maxConsecutiveLosses !== undefined ? parseInt(req.query.maxConsecutiveLosses, 10) : 2;
     const enableCPRSqueezeGuard = req.query.enableCPRSqueezeGuard !== undefined ? (req.query.enableCPRSqueezeGuard === 'true' || req.query.enableCPRSqueezeGuard === true) : true;
     const enableUnifiedReclaim = req.query.enableUnifiedReclaim !== undefined ? (req.query.enableUnifiedReclaim === 'true' || req.query.enableUnifiedReclaim === true) : true;
+    const enableUnifiedRMIQualityFilter = req.query.enableUnifiedRMIQualityFilter !== undefined ? (req.query.enableUnifiedRMIQualityFilter === 'true' || req.query.enableUnifiedRMIQualityFilter === true) : true;
+    const enableCERejection200EMABounce = req.query.enableCERejection200EMABounce !== undefined ? (req.query.enableCERejection200EMABounce === 'true' || req.query.enableCERejection200EMABounce === true) : true;
+    const enableMilestoneTrailingSL = req.query.enableMilestoneTrailingSL !== undefined ? (req.query.enableMilestoneTrailingSL === 'true' || req.query.enableMilestoneTrailingSL === true) : false;
+    const enableHighRunnerFloor = req.query.enableHighRunnerFloor !== undefined ? (req.query.enableHighRunnerFloor === 'true' || req.query.enableHighRunnerFloor === true) : true;
+    const enableBuyZoneBounce = req.query.enableBuyZoneBounce !== undefined ? (req.query.enableBuyZoneBounce === 'true' || req.query.enableBuyZoneBounce === true) : true;
+    const enableBuyZone9EMAReclaim = req.query.enableBuyZone9EMAReclaim !== undefined ? (req.query.enableBuyZone9EMAReclaim === 'true' || req.query.enableBuyZone9EMAReclaim === true) : true;
+    const enableFailedBreakout3ChartExit = req.query.enableFailedBreakout3ChartExit !== undefined ? (req.query.enableFailedBreakout3ChartExit === 'true' || req.query.enableFailedBreakout3ChartExit === true) : true;
+    const filterBuySignalUpperWick = req.query.filterBuySignalUpperWick !== undefined ? (req.query.filterBuySignalUpperWick === 'true' || req.query.filterBuySignalUpperWick === true) : true;
+    const enableAfternoonBelow200EMAGuard = req.query.enableAfternoonBelow200EMAGuard !== undefined ? (req.query.enableAfternoonBelow200EMAGuard === 'true' || req.query.enableAfternoonBelow200EMAGuard === true) : true;
+    const enableAfternoonClimaxCap = req.query.enableAfternoonClimaxCap !== undefined ? (req.query.enableAfternoonClimaxCap === 'true' || req.query.enableAfternoonClimaxCap === true) : true;
+    const afternoonMaxBarRange = req.query.afternoonMaxBarRange !== undefined ? parseFloat(req.query.afternoonMaxBarRange) : 30.0;
     const enableCESpringboard = req.query.enableCESpringboard !== undefined ? (req.query.enableCESpringboard === 'true' || req.query.enableCESpringboard === true) : true;
     const enableSpot200EMAGuard = req.query.enableSpot200EMAGuard !== undefined ? (req.query.enableSpot200EMAGuard === 'true' || req.query.enableSpot200EMAGuard === true) : true;
     const fixedTarget = (req.query.fixedTarget !== undefined && req.query.fixedTarget !== '' && !isNaN(parseFloat(req.query.fixedTarget))) ? parseFloat(req.query.fixedTarget) : null;
-    const dateFilter = req.query.dateFilter || '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27';
+    const dateFilter = req.query.dateFilter || '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18';
 
     const result = runWaterfallBacktest({
       lotSize, commission, slippage, entryStartTime, entryEndTime, strikeMode, targetPts,
@@ -740,7 +772,7 @@ app.get('/api/waterfall/run', (req, res) => {
       enableCERejectionExit, ceRejectionDist, enableSellZoneBreakout, breakoutExpiryBars,
       enableBreakoutSL, entrySignalMode, enableRMIBounceEntry, enableCEBounceEntry,
       enableCEFloorSL, enableRMIFloorExit, enableRMIRejectionExit, enableCETargetTouch,
-      enableConfluenceMode, maxZoneWidth, zoneRetracementPct, stagnationBars, minConfluence,
+      enableConfluenceMode, maxZoneWidth, zoneRetracementPct, stagnationBars, stagnationNegWaitBars, blockLateDayNakedCE, minConfluence,
       enableCPRExits, enableHMVolExit, filterFalseRejections, enableStrictBull, enableStrictBear,
       enableHammerContinuation, enableCELineBounce, enableNifty9EMAAlignment, enableCounterBreakoutExit,
       enableCandleBRMIReclaim, enableRMISupportHold, rmiSupportHoldThreshold,
@@ -764,6 +796,17 @@ app.get('/api/waterfall/run', (req, res) => {
       maxConsecutiveLosses,
       enableCPRSqueezeGuard,
       enableUnifiedReclaim,
+      enableUnifiedRMIQualityFilter,
+      enableCERejection200EMABounce,
+      enableMilestoneTrailingSL,
+      enableHighRunnerFloor,
+      enableBuyZoneBounce,
+      enableBuyZone9EMAReclaim,
+      enableFailedBreakout3ChartExit,
+      filterBuySignalUpperWick,
+      enableAfternoonBelow200EMAGuard,
+      enableAfternoonClimaxCap,
+      afternoonMaxBarRange,
       enableCESpringboard,
       enableSpot200EMAGuard,
       fixedTarget,

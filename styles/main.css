@@ -1780,6 +1780,28 @@ html, body {
   z-index: 10;
   white-space: nowrap;
 }
+.trade-table-full th.th-sortable {
+  cursor: pointer;
+  user-select: none;
+  transition: color 0.15s, background-color 0.15s;
+}
+.trade-table-full th.th-sortable:hover {
+  color: var(--text-primary);
+  background: rgba(56, 189, 248, 0.08);
+}
+.trade-table-full th.th-sortable.sort-active {
+  color: #38bdf8;
+}
+.trade-table-full th .sort-ind {
+  display: inline-block;
+  margin-left: 4px;
+  font-size: 10px;
+  opacity: 0.55;
+}
+.trade-table-full th.th-sortable.sort-active .sort-ind {
+  opacity: 1;
+  color: #38bdf8;
+}
 .trade-table-full td {
   padding: 8px 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);

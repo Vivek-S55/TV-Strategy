@@ -34,6 +34,8 @@ const state = {
   statusFilter: 'ALL',
   resultFilter: 'ALL',
   searchQuery: '',
+  sortCol: null,
+  sortDir: 'desc',
   cockpit: {
     spot: null,
     ce: null,
@@ -366,7 +368,8 @@ function handleWaterfallTradeOpen(data) {
   const isCE = t.side === 'CE';
   showToast(isCE ? 'buy' : 'sell', `🎯 Live Trade OPEN: ${t.side} ${t.strike}`, `Entered @ ₹${formatPrice(t.entryPrice)} | SL: ₹${formatPrice(t.stopLoss)} | ${t.reasonShort || t.setupName}`);
 
-  // Show trade entry popup modal
+  // Play loud audio alert and show trade entry popup modal
+  playChime('entry');
   showTradeEntryModal(t);
 
   // Flash signal panel
@@ -420,7 +423,7 @@ function showTradeEntryModal(trade) {
       </div>
       <div class="te-item">
         <div class="te-label">Entry Time</div>
-        <div class="te-value" style="font-size:15px;">${trade.entryTime || '—'} IST</div>
+        <div class="te-value" style="font-size:15px;">${formatShortTime(trade.entryTime)}</div>
       </div>
       <div class="te-item">
         <div class="te-label">Lot Size</div>
@@ -448,32 +451,56 @@ function hideTradeEntryModal() {
 window.hideTradeEntryModal = hideTradeEntryModal;
 
 // ─── AUDIO CHIME SYNTHESIZER (Web Audio API) ─────────────────
-function playChime(milestone) {
+let sharedAudioCtx = null;
+function getUnlockedAudioCtx() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx) sharedAudioCtx = new AudioCtx();
+  if (sharedAudioCtx.state === 'suspended') {
+    sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+document.addEventListener('click', () => getUnlockedAudioCtx(), { passive: true });
+document.addEventListener('keydown', () => getUnlockedAudioCtx(), { passive: true });
+
+function playChime(kind) {
   try {
-    const AudioCtx = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = new AudioCtx();
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const ctx = getUnlockedAudioCtx();
+    if (!ctx) return;
+    const playNotes = () => {
+      const now = ctx.currentTime;
+      const notes = kind === 'entry'
+        ? [[659.25, 0, 0.18], [880, 0.18, 0.18], [1174.66, 0.36, 0.45]]
+        : kind === 'exit_loss'
+          ? [[659.25, 0, 0.2], [440, 0.22, 0.45]]
+          : kind === 'exit_win'
+            ? [[587.33, 0, 0.18], [880, 0.2, 0.45]]
+            : [[kind === 50 ? 880 : (kind === 30 ? 659.25 : 523.25), 0, 0.5]];
 
-    osc.type = 'triangle';
-    const freq = milestone === 50 ? 880 : (milestone === 30 ? 659.25 : 523.25);
-    osc.frequency.setValueAtTime(freq, now);
-    osc.frequency.exponentialRampToValueAtTime(freq * 1.4, now + 0.15);
-
-    gain.gain.setValueAtTime(0.25, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
-
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-
-    osc.start(now);
-    osc.stop(now + 0.6);
+      for (const [freq, offset, dur] of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = (kind === 'entry' || kind === 'exit_win' || kind === 'exit_loss') ? 'sawtooth' : 'triangle';
+        osc.frequency.setValueAtTime(freq, now + offset);
+        gain.gain.setValueAtTime(0.85, now + offset);
+        gain.gain.exponentialRampToValueAtTime(0.01, now + offset + dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + offset);
+        osc.stop(now + offset + dur);
+      }
+    };
+    if (ctx.state === 'suspended') {
+      ctx.resume().then(playNotes).catch(() => {});
+    } else {
+      playNotes();
+    }
   } catch (e) {
     // Autoplay policy or unsupported
   }
 }
+window.playChime = playChime;
 
 // ─── MILESTONE TARGET MET HANDLERS ───────────────────────────
 function handleWaterfallMilestoneReached(data) {
@@ -624,6 +651,7 @@ function handleWaterfallTradeExit(data) {
   updateActiveTradeCard(null);
 
   const sign = t.netPnL >= 0 ? '+' : '';
+  playChime(t.isWin ? 'exit_win' : 'exit_loss');
   showToast(t.isWin ? 'buy' : 'sell', `🚪 Trade EXIT: ${t.side} ${t.strike}`, `Exited @ ₹${formatPrice(t.exitPrice)} | Net P&L: ${sign}₹${formatPrice(t.netPnL)} (${t.exitReason})`);
 
   updateSessionStats(data.sessionStats);
@@ -1147,12 +1175,60 @@ function setupWaterfallToolbar() {
     });
   }
 
+  // Sortable trade table headers
+  document.querySelectorAll('.trade-table-full th.th-sortable').forEach(th => {
+    th.addEventListener('click', () => {
+      const col = th.dataset.sort;
+      if (state.sortCol !== col) {
+        state.sortCol = col;
+        state.sortDir = 'desc';
+      } else if (state.sortDir === 'desc') {
+        state.sortDir = 'asc';
+      } else {
+        state.sortCol = null;
+      }
+      document.querySelectorAll('.trade-table-full th.th-sortable').forEach(h => {
+        const ind = h.querySelector('.sort-ind');
+        if (h.dataset.sort === state.sortCol) {
+          h.classList.add('sort-active');
+          if (ind) ind.textContent = state.sortDir === 'asc' ? '↑' : '↓';
+        } else {
+          h.classList.remove('sort-active');
+          if (ind) ind.textContent = '⇅';
+        }
+      });
+      renderWaterfallLiveTable();
+    });
+  });
+
   // Bind reasoning modal close listeners
   document.getElementById('reasoningClose')?.addEventListener('click', hideReasoningModal);
   document.getElementById('btnReasoningClose')?.addEventListener('click', hideReasoningModal);
   document.getElementById('reasoningModalOverlay')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) hideReasoningModal();
   });
+}
+
+function formatShortTime(val) {
+  if (!val) return '—';
+  const s = String(val);
+  const m = s.match(/T(\d{2}:\d{2})/);
+  if (m) return `${m[1]} IST`;
+  if (/^\d{2}:\d{2}$/.test(s)) return `${s} IST`;
+  return s;
+}
+
+function formatShortDateTime(val) {
+  if (!val) return '—';
+  const s = String(val);
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+  if (m) {
+    const d = new Date(`${m[1]}T12:00:00+05:30`);
+    const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' });
+    return `${label}, ${m[2]}`;
+  }
+  if (/^\d{2}:\d{2}$/.test(s)) return `Today, ${s}`;
+  return s;
 }
 
 function renderWaterfallLiveTable() {
@@ -1170,12 +1246,16 @@ function renderWaterfallLiveTable() {
     const ltp = optBar?.close || state.activeTrade.entryPrice;
     const pts = ltp - state.activeTrade.entryPrice;
     const pnl = pts * (state.activeTrade.lotSize || 75);
+    const liveTrough = state.activeTrade.minLow !== undefined ? Math.min(state.activeTrade.minLow, ltp) : ltp;
+    const liveMinPts = Math.round((liveTrough - state.activeTrade.entryPrice) * 100) / 100;
 
     list.push({
       ...state.activeTrade,
       status: 'LIVE',
       currentPrice: ltp,
       grossPoints: pts,
+      troughLow: liveTrough,
+      minPointsRun: liveMinPts,
       netPnL: pnl,
       time: state.activeTrade.entryTime,
       isLive: true,
@@ -1235,18 +1315,28 @@ function renderWaterfallLiveTable() {
         reasoning: b.decision,
         spot: b.spot,
         ce: b.ce,
-        pe: b.pe
+        pe: b.pe,
+        captureDelaySec: b.captureDelaySec ?? null,
+        captureTiming: b.captureTiming || null
       });
     }
   });
 
-  // Sort newest first
+  // Sort newest first (normalize bare HH:MM like "12:36" using item.day or exitTime date)
+  const normSortKey = (item) => {
+    const raw = item.entryTime || item.time || '';
+    if (/^\d{2}:\d{2}$/.test(raw)) {
+      const datePrefix = item.day || (item.exitTime && String(item.exitTime).slice(0, 10)) || '';
+      if (datePrefix) return `${datePrefix}T${raw}:00+05:30`;
+    }
+    return raw;
+  };
   list.sort((a, b) => {
     if (a.status === 'LIVE') return -1;
     if (b.status === 'LIVE') return 1;
-    const tA = a.entryTime || a.time || '';
-    const tB = b.entryTime || b.time || '';
-    return tA > tB ? -1 : 1;
+    const tA = normSortKey(a);
+    const tB = normSortKey(b);
+    return tA > tB ? -1 : (tA < tB ? 1 : 0);
   });
 
   // 2. Multi-dimensional filtering (Screenshot 3 Parity)
@@ -1296,6 +1386,36 @@ function renderWaterfallLiveTable() {
     });
   }
 
+  if (state.sortCol && state.sortDir) {
+    const mult = state.sortDir === 'asc' ? 1 : -1;
+    const col = state.sortCol;
+    const getVal = (s) => {
+      if (col === 'grossPoints') return s.grossPoints ?? -Infinity;
+      if (col === 'minPointsRun') return s.minPointsRun ?? -Infinity;
+      if (col === 'netPnL') return s.netPnL ?? -Infinity;
+      if (col === 'pts25') return s.is25pointsReached ? 1 : 0;
+      if (col === 'pts30') return s.is30pointsReached ? 1 : 0;
+      if (col === 'pts50') return s.is50pointsReached ? 1 : 0;
+      if (col === 'captureDelaySec') return s.captureDelaySec ?? -Infinity;
+      return 0;
+    };
+    filtered = [...filtered].sort((a, b) => {
+      if (a.status === 'LIVE' && b.status !== 'LIVE') return -1;
+      if (b.status === 'LIVE' && a.status !== 'LIVE') return 1;
+      const aExec = a.status === 'EXECUTED' || a.status === 'LIVE';
+      const bExec = b.status === 'EXECUTED' || b.status === 'LIVE';
+      if (aExec !== bExec) return aExec ? -1 : 1;
+      if (!aExec && !bExec) return 0;
+      const va = getVal(a);
+      const vb = getVal(b);
+      if (va !== vb) return (va - vb) * mult;
+      if (col === 'pts25' || col === 'pts30' || col === 'pts50') {
+        return ((a.maxPointsRun ?? -Infinity) - (b.maxPointsRun ?? -Infinity)) * mult;
+      }
+      return 0;
+    });
+  }
+
   state.renderedWaterfallList = filtered;
 
   // Update count badge
@@ -1313,9 +1433,31 @@ function renderWaterfallLiveTable() {
     if (state.statusFilter === 'SCANNING') msg = 'No monitored 3m candle bars recorded yet.';
     if (state.searchQuery) msg = `No records matching "${state.searchQuery}".`;
 
-    tbody.innerHTML = `<tr class="log-empty-row"><td colspan="17" style="text-align:center; padding:30px; color:var(--text-muted);">${msg}</td></tr>`;
+    tbody.innerHTML = `<tr class="log-empty-row"><td colspan="19" style="text-align:center; padding:30px; color:var(--text-muted);">${msg}</td></tr>`;
     return;
   }
+
+  const formatSyncTimeCell = (delaySec, timing) => {
+    if (delaySec === null || delaySec === undefined || !Number.isFinite(Number(delaySec))) {
+      const tip = timing?.source === 'csv-replay'
+        ? 'Historical CSV replay (no live webhook arrival latency)'
+        : 'Sync timing unavailable';
+      return `<td class="mono" style="color:var(--text-muted); text-align:center;" title="${tip}">—</td>`;
+    }
+    const sec = Number(delaySec);
+    const color = sec < 10 ? 'var(--green, #4ade80)' : (sec < 25 ? 'var(--amber, #fbbf24)' : 'var(--red, #f87171)');
+    const parts = [`Max sync after bar close: ${sec.toFixed(1)}s`];
+    if (timing?.legSpreadSec != null) parts.push(`Leg spread: ${timing.legSpreadSec}s`);
+    if (timing?.processMs != null) parts.push(`Engine eval: ${timing.processMs}ms`);
+    if (timing?.legDelaysSec) {
+      const legs = Object.entries(timing.legDelaysSec).map(([k, v]) => `${k}: ${v}s`).join(' | ');
+      if (legs) parts.push(legs);
+    }
+    if (timing?.lateBackfillSec != null) parts.push(`Late backfill: ${timing.lateBackfillSec}s`);
+    if (timing?.timedOut) parts.push('25s fallback timer fired before all 3 legs arrived');
+    const tip = parts.join(' • ').replace(/"/g, '&quot;');
+    return `<td class="mono" style="color:${color}; font-weight:700; text-align:center;" title="${tip}">${sec.toFixed(1)}s${timing?.timedOut ? '⏱' : ''}</td>`;
+  };
 
   tbody.innerHTML = filtered.map((item, idx) => {
     const isCE = item.side === 'CE';
@@ -1349,6 +1491,7 @@ function renderWaterfallLiveTable() {
           <td class="mono" style="color:var(--text-muted); text-align:center;">—</td>
           <td class="mono" style="color:var(--text-muted);">—</td>
           <td style="font-size:11px; color:var(--text-secondary);">3m Bar</td>
+          ${formatSyncTimeCell(item.captureDelaySec, item.captureTiming)}
           <td>
             <button class="reason-pill" onclick="event.stopPropagation(); window.openReasoningModal(${idx})">
               Details 🔍
@@ -1412,6 +1555,12 @@ function renderWaterfallLiveTable() {
       const color = item.grossPoints >= 0 ? 'var(--green)' : 'var(--red)';
       ptsCol = `<span style="color:${color};font-weight:700;">${item.grossPoints >= 0 ? '+' : ''}${formatPrice(item.grossPoints)}</span>`;
     }
+    let minPtsCol = '—';
+    if ((isExec || isLive) && item.minPointsRun != null) {
+      const color = item.minPointsRun >= 0 ? 'var(--green)' : 'var(--red)';
+      const titleTip = item.troughLow != null ? `Lowest Low: ₹${formatPrice(item.troughLow)}` : '';
+      minPtsCol = `<span style="color:${color};font-weight:700;" title="${titleTip}">${item.minPointsRun >= 0 ? '+' : ''}${formatPrice(item.minPointsRun)}</span>`;
+    }
     if (item.netPnL != null) {
       const color = item.netPnL >= 0 ? 'var(--green)' : 'var(--red)';
       pnlCol = `<span style="color:${color};font-weight:800;">${item.netPnL >= 0 ? '+' : ''}₹${formatPrice(item.netPnL)}</span>`;
@@ -1460,20 +1609,22 @@ function renderWaterfallLiveTable() {
       <tr class="${rowClass}" onclick="window.openReasoningModal(${idx})" title="Click row to view strategy reasoning & execution notes" style="cursor:pointer;">
         <td style="color:var(--text-muted);">${num}</td>
         <td>${statusBadge}</td>
-        <td class="mono" style="font-size:11px;">Today ${item.entryTime || item.time || '—'}</td>
+        <td class="mono" style="font-size:11px;">${formatShortDateTime(item.entryTime || item.time)}</td>
         <td>${sideBadge}</td>
         <td>${strikeAndSetup}</td>
-        <td class="mono">${item.entryTime || item.time || '—'}</td>
+        <td class="mono">${formatShortTime(item.entryTime)}</td>
         <td class="mono">${entryPrice}</td>
-        <td class="mono">${item.exitTime || '—'}</td>
+        <td class="mono">${formatShortTime(item.exitTime)}</td>
         <td class="mono">${exitTarget}</td>
         <td>${reasonCol}</td>
         <td class="mono">${ptsCol}</td>
+        <td class="mono">${minPtsCol}</td>
         <td style="text-align:center;">${m25Cell}</td>
         <td style="text-align:center;">${m30Cell}</td>
         <td style="text-align:center;">${m50Cell}</td>
         <td class="mono">${pnlCol}</td>
         <td style="font-size:11px;color:var(--text-secondary);">${durationCol}</td>
+        ${formatSyncTimeCell(item.captureDelaySec, item.captureTiming)}
         <td>${reasonBtn}</td>
       </tr>
     `;
@@ -1530,6 +1681,12 @@ function openReasoningModal(idx) {
         <div class="reason-meta-item">
           <span class="reason-meta-lbl">Zerodha Directive</span>
           <span class="reason-meta-val" style="color:var(--text-muted); font-weight:700;">Zero orders placed (No entry condition met)</span>
+        </div>
+        <div class="reason-meta-item">
+          <span class="reason-meta-lbl">Max Sync Time</span>
+          <span class="reason-meta-val mono" style="color:${item.captureDelaySec != null ? (item.captureDelaySec < 10 ? 'var(--green)' : (item.captureDelaySec < 25 ? 'var(--amber)' : 'var(--red)')) : 'var(--text-muted)'}; font-weight:700;">
+            ${item.captureDelaySec != null ? `${Number(item.captureDelaySec).toFixed(1)}s` : '—'}${item.captureTiming ? ` <span style="font-size:10px; font-weight:normal; color:var(--text-muted);">(Spread ${item.captureTiming.legSpreadSec ?? '—'}s · Eval ${item.captureTiming.processMs ?? '—'}ms${item.captureTiming.lateBackfillSec != null ? ` · Backfill ${item.captureTiming.lateBackfillSec}s` : ''})</span>` : ''}
+          </span>
         </div>
       </div>
 
@@ -1595,7 +1752,7 @@ function openReasoningModal(idx) {
       </div>
       <div class="reason-meta-item">
         <span class="reason-meta-lbl">Time Window</span>
-        <span class="reason-meta-val mono">${item.entryTime || item.time || '—'}${item.exitTime ? ` → ${item.exitTime}` : ''}</span>
+        <span class="reason-meta-val mono">${formatShortDateTime(item.entryTime || item.time)}${item.exitTime ? ` → ${formatShortTime(item.exitTime)}` : ''}</span>
       </div>
       <div class="reason-meta-item">
         <span class="reason-meta-lbl">Option Price / Entry</span>
@@ -1630,7 +1787,19 @@ function openReasoningModal(idx) {
         <span class="reason-meta-val" style="color:${(item.is50pointsReached || item.milestones?.pts50?.reached) ? '#4ade80' : 'var(--text-muted)'}; font-weight:700;">
           ${(item.is50pointsReached || item.milestones?.pts50?.reached) ? '✅ Yes' : '❌ No'} <span style="font-size:10px; font-weight:normal;">(+${item.maxPointsRun !== undefined ? item.maxPointsRun : (item.grossPoints || 0)} pts)</span>
         </span>
+      </div>
+      <div class="reason-meta-item">
+        <span class="reason-meta-lbl">Lowest Point (MAE)</span>
+        <span class="reason-meta-val mono" style="color:${(item.minPointsRun || 0) >= 0 ? 'var(--green)' : 'var(--red)'}; font-weight:700;">
+          ${item.minPointsRun !== undefined && item.minPointsRun !== null ? `${item.minPointsRun >= 0 ? '+' : ''}${formatPrice(item.minPointsRun)} pts` : '—'} <span style="font-size:10px; font-weight:normal; color:var(--text-muted);">(Low ₹${item.troughLow != null ? formatPrice(item.troughLow) : '—'})</span>
+        </span>
       </div>` : ''}
+      <div class="reason-meta-item">
+        <span class="reason-meta-lbl">Max Sync Time</span>
+        <span class="reason-meta-val mono" style="color:${item.captureDelaySec != null ? (item.captureDelaySec < 10 ? 'var(--green)' : (item.captureDelaySec < 25 ? 'var(--amber)' : 'var(--red)')) : 'var(--text-muted)'}; font-weight:700;">
+          ${item.captureDelaySec != null ? `${Number(item.captureDelaySec).toFixed(1)}s` : '—'}${item.captureTiming ? ` <span style="font-size:10px; font-weight:normal; color:var(--text-muted);">(Spread ${item.captureTiming.legSpreadSec ?? '—'}s · Eval ${item.captureTiming.processMs ?? '—'}ms${item.captureTiming.lateBackfillSec != null ? ` · Backfill ${item.captureTiming.lateBackfillSec}s` : ''})</span>` : ''}
+        </span>
+      </div>
     </div>
 
     <div class="reason-box">

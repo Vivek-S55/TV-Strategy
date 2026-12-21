@@ -265,7 +265,7 @@ class LiveWaterfallEngine {
     const timeOnly = istStr.slice(0, 5); // "HH:MM"
     const dayKey = d.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 
-    return { timeOnly, dayKey, isoTime: d.toISOString() };
+    return { timeOnly, dayKey, isoTime: d.toISOString(), rawMs: d.getTime() };
   }
 
   /**
@@ -287,12 +287,14 @@ class LiveWaterfallEngine {
       role = 'SPOT';
     }
 
-    const { timeOnly, dayKey, isoTime } = this.parseTimestamp(payload.time || payload.timestamp);
+    const { timeOnly, dayKey, isoTime, rawMs } = this.parseTimestamp(payload.time || payload.timestamp);
 
     const bar = {
       time: isoTime,
       day: dayKey,
       timeOnly: timeOnly,
+      _barOpenMs: (payload.time || payload.timestamp) ? rawMs : null,
+      _receivedAtMs: Date.now(),
       symbol: symbol || (role === 'SPOT' ? 'NIFTY 50' : `NIFTY ${role}`),
       chartRole: role,
       open: parseFloat(payload.open) || 0,
@@ -302,6 +304,7 @@ class LiveWaterfallEngine {
       ema9: parseFloat(payload.ema9) || null,
       ema20: parseFloat(payload.ema20) || null,
       ema200: parseFloat(payload.ema200) || null,
+      vwap: parseFloat(payload.vwap) || null,
       pp: parseFloat(payload.pp) || null,
       r1: parseFloat(payload.r1) || null,
       s1: parseFloat(payload.s1) || null,
@@ -374,16 +377,38 @@ class LiveWaterfallEngine {
       this.checkAndEmitMilestones(active, bar.close, bar.high || bar.close, timeOnly);
     }
 
-    // Add to sync buffer for this 3-min candle
+    // Add to sync buffer for this 3-min candle and track capture timings
+    const arrivedMs = bar._receivedAtMs || Date.now();
     if (!this.syncBuffer.has(timeOnly)) {
-      this.syncBuffer.set(timeOnly, {});
+      this.syncBuffer.set(timeOnly, {
+        _firstLegMs: arrivedMs,
+        _lastLegMs: arrivedMs,
+        _legArrivedMs: {},
+        _barOpenMs: bar._barOpenMs || null
+      });
     }
     const bucket = this.syncBuffer.get(timeOnly);
     bucket[chartRole] = bar;
+    bucket._firstLegMs = Math.min(bucket._firstLegMs || arrivedMs, arrivedMs);
+    bucket._lastLegMs = Math.max(bucket._lastLegMs || arrivedMs, arrivedMs);
+    bucket._legArrivedMs = bucket._legArrivedMs || {};
+    bucket._legArrivedMs[chartRole] = arrivedMs;
+    if (bar._barOpenMs && !bucket._barOpenMs) bucket._barOpenMs = bar._barOpenMs;
 
     const hasSpot = !!bucket['SPOT'];
     const hasCE = !!bucket['CE'];
     const hasPE = !!bucket['PE'];
+
+    // If fallback timer already fired for this bar, backfill the late leg without re-running rules
+    if (bucket._executed) {
+      this.backfillLateLeg(timeOnly, chartRole, bar, bucket);
+      return {
+        status: 'backfilled',
+        timeOnly,
+        chartRole,
+        bufferedRoles: Object.keys(bucket).filter(k => !k.startsWith('_'))
+      };
+    }
 
     // If all 3 charts have arrived for timeOnly -> process immediately!
     if (hasSpot && hasCE && hasPE) {
@@ -393,13 +418,15 @@ class LiveWaterfallEngine {
       }
       this.executeSynchronizedBar(timeOnly, bucket);
     } else {
-      // 15-second debounce window: ample time for TradingView to dispatch all 3 charts across ngrok
+      // 25-second fallback window for delayed 3rd leg (0ms extra wait when all 3 arrive earlier)
       if (!this.syncTimers.has(timeOnly)) {
         const timer = setTimeout(() => {
           this.syncTimers.delete(timeOnly);
-          console.warn(`⚠️ Sync timer elapsed (15s) for ${timeOnly}. Processing with available charts:`, Object.keys(bucket).filter(k => !k.startsWith('_')));
+          if (bucket._executed) return;
+          bucket._timedOut = true;
+          console.warn(`⚠️ Sync timer elapsed (25s) for ${timeOnly}. Processing with available charts:`, Object.keys(bucket).filter(k => !k.startsWith('_')));
           this.executeSynchronizedBar(timeOnly, bucket);
-        }, 15000);
+        }, 25000);
         this.syncTimers.set(timeOnly, timer);
       }
     }
@@ -413,9 +440,124 @@ class LiveWaterfallEngine {
   }
 
   /**
+   * Computes capture + engine processing timings for a synchronized bar.
+   */
+  computeCaptureTiming(bucket, execStartMs, execEndMs) {
+    if (!bucket || !bucket._firstLegMs) return null;
+    const round1 = (v) => Math.round(v * 10) / 10;
+    const barCloseMs = bucket._barOpenMs ? bucket._barOpenMs + 180000 : null;
+    const isLiveClose = barCloseMs !== null && execEndMs >= barCloseMs - 5000;
+    const captureDelaySec = isLiveClose
+      ? Math.max(0, round1((execEndMs - barCloseMs) / 1000))
+      : Math.max(0, round1((execEndMs - bucket._firstLegMs) / 1000));
+    const legSpreadSec = bucket._lastLegMs
+      ? Math.max(0, round1((bucket._lastLegMs - bucket._firstLegMs) / 1000))
+      : 0;
+    const processMs = Math.max(0, execEndMs - execStartMs);
+    const legDelaysSec = {};
+    if (bucket._legArrivedMs) {
+      for (const leg of ['SPOT', 'CE', 'PE']) {
+        if (bucket._legArrivedMs[leg]) {
+          legDelaysSec[leg.toLowerCase()] = isLiveClose
+            ? Math.max(0, round1((bucket._legArrivedMs[leg] - barCloseMs) / 1000))
+            : Math.max(0, round1((bucket._legArrivedMs[leg] - bucket._firstLegMs) / 1000));
+        }
+      }
+    }
+    return {
+      captureDelaySec,
+      legSpreadSec,
+      processMs,
+      timedOut: !!bucket._timedOut,
+      lateBackfillSec: null,
+      legDelaysSec
+    };
+  }
+
+  /**
+   * Backfills a delayed leg that arrives after the 25s timer already evaluated timeOnly,
+   * updating maps/history/syncedBars without re-running processConfluenceBar.
+   */
+  backfillLateLeg(timeOnly, chartRole, bar, bucket = null) {
+    if (!bar) return;
+    const times = this.session.times || [];
+    const i = times.indexOf(timeOnly);
+    const prevT = i > 0 ? times[i - 1] : null;
+    let prevBar = null;
+    if (chartRole === 'SPOT') {
+      prevBar = prevT ? this.session.niftyMap.get(prevT) : null;
+      this.deriveMissingIndicators(bar, prevBar);
+      this.session.niftyMap.set(timeOnly, bar);
+      const exIdx = this.session.niftyHistory.findIndex(b => b.timeOnly === timeOnly);
+      if (exIdx >= 0) this.session.niftyHistory[exIdx] = bar;
+      else this.session.niftyHistory.push(bar);
+    } else if (chartRole === 'CE') {
+      prevBar = prevT ? this.session.ceMap.get(prevT) : null;
+      this.deriveMissingIndicators(bar, prevBar);
+      this.session.ceMap.set(timeOnly, bar);
+      const exIdx = this.session.ceHistory.findIndex(b => b.timeOnly === timeOnly);
+      if (exIdx >= 0) this.session.ceHistory[exIdx] = bar;
+      else this.session.ceHistory.push(bar);
+      this.session.lastCEPrice = bar.close;
+    } else if (chartRole === 'PE') {
+      prevBar = prevT ? this.session.peMap.get(prevT) : null;
+      this.deriveMissingIndicators(bar, prevBar);
+      this.session.peMap.set(timeOnly, bar);
+      const exIdx = this.session.peHistory.findIndex(b => b.timeOnly === timeOnly);
+      if (exIdx >= 0) this.session.peHistory[exIdx] = bar;
+      else this.session.peHistory.push(bar);
+      this.session.lastPEPrice = bar.close;
+    }
+
+    if (this.session.syncedBars) {
+      const existing = this.session.syncedBars.find(b => b.time === timeOnly);
+      if (existing) {
+        const key = chartRole === 'SPOT' ? 'spot' : (chartRole === 'CE' ? 'ce' : 'pe');
+        existing[key] = this.serializeSyncedBar(bar);
+        const nowMs = bar._receivedAtMs || Date.now();
+        const barOpenMs = bar._barOpenMs || bucket?._barOpenMs || null;
+        if (barOpenMs && nowMs >= barOpenMs + 175000) {
+          const lateSec = Math.max(0, Math.round(((nowMs - (barOpenMs + 180000)) / 1000) * 10) / 10);
+          existing.captureTiming = existing.captureTiming || {
+            captureDelaySec: existing.captureDelaySec ?? null,
+            legSpreadSec: null,
+            processMs: 0,
+            timedOut: true,
+            legDelaysSec: {}
+          };
+          existing.captureTiming.lateBackfillSec = lateSec;
+          existing.captureTiming.legDelaysSec = existing.captureTiming.legDelaysSec || {};
+          existing.captureTiming.legDelaysSec[key] = lateSec;
+        }
+      }
+    }
+
+    console.log(`🩹 [LATE LEG BACKFILL] ${chartRole} arrived after 25s for ${timeOnly} IST; patched syncedBars without re-evaluating trades.`);
+    this.emit('LIVE_BAR_SYNC', {
+      timeOnly,
+      cockpit: this.session.cockpit,
+      activeTrade: this.session.state.activeTrade,
+      pending: {
+        retracement: this.session.state.pendingRetracement,
+        hammer: this.session.state.pendingHammerBreak,
+        ceBounce: this.session.state.pendingCEBounce,
+        cprReversal: this.session.state.pendingCPRReversal,
+        rmiReclaim: this.session.state.pendingRMIReclaim,
+        rmiBounce: this.session.state.pendingRMIBounce,
+        candleBAlignment: this.session.state.pendingCandleBAlignment,
+      },
+      allSignals: this.getFullState().allSignals,
+      syncedBars: this.session.syncedBars,
+      summary: this.getLiveSummary()
+    });
+    this.saveSessionSnapshot();
+  }
+
+  /**
    * Evaluates the 3-chart candle through the shared confluence rules engine.
    */
   executeSynchronizedBar(timeOnly, bucket) {
+    if (bucket._executed) return;
     bucket._executed = true;
 
     const barNifty = bucket['SPOT'] || null;
@@ -473,7 +615,8 @@ class LiveWaterfallEngine {
     const currentPEFile = this.session.currentPEFile;
     const fileForSide = (s) => (s === 'PE' ? currentPEFile : currentCEFile);
 
-    // Call the Shared Rules Engine!
+    // Call the Shared Rules Engine & measure processing time
+    const execStartMs = Date.now();
     rules.processConfluenceBar({
       t: timeOnly,
       i,
@@ -497,6 +640,9 @@ class LiveWaterfallEngine {
       ceMap: this.session.ceMap,
       niftyMap: this.session.niftyMap
     });
+    const execEndMs = Date.now();
+    const timing = this.computeCaptureTiming(bucket, execStartMs, execEndMs);
+    const captureDelaySec = timing ? timing.captureDelaySec : null;
 
     this.session.cockpit.lastSyncTime = timeOnly;
 
@@ -504,6 +650,26 @@ class LiveWaterfallEngine {
     const newActiveTrade = this.session.state.activeTrade;
     const newExecutedCount = this.session.state.executedTrades.length;
     const newSkippedCount = this.session.state.skippedTrades.length;
+
+    if (!priorActiveTrade && newActiveTrade && timing) {
+      newActiveTrade.captureDelaySec = captureDelaySec;
+      newActiveTrade.captureTiming = timing;
+    }
+    if (newExecutedCount > priorExecutedCount) {
+      for (let ei = priorExecutedCount; ei < newExecutedCount; ei++) {
+        const tr = this.session.state.executedTrades[ei];
+        if (tr.captureDelaySec === undefined) tr.captureDelaySec = captureDelaySec;
+        tr.exitDelaySec = captureDelaySec;
+        if (!tr.captureTiming && timing) tr.captureTiming = timing;
+      }
+    }
+    if (newSkippedCount > priorSkippedCount && timing) {
+      for (let si = priorSkippedCount; si < newSkippedCount; si++) {
+        const sk = this.session.state.skippedTrades[si];
+        sk.captureDelaySec = captureDelaySec;
+        sk.captureTiming = timing;
+      }
+    }
 
     let barStatus = 'SCANNING';
     let barDecision = '';
@@ -591,51 +757,11 @@ class LiveWaterfallEngine {
       dayLabel: this.session.dayLabel,
       status: barStatus,
       decision: barDecision,
-      spot: barNifty ? {
-        symbol: barNifty.symbol,
-        close: barNifty.close,
-        open: barNifty.open,
-        high: barNifty.high,
-        low: barNifty.low,
-        ema9: barNifty.ema9,
-        ema20: barNifty.ema20,
-        ema200: barNifty.ema200,
-        pp: barNifty.pp,
-        r1: barNifty.r1,
-        s1: barNifty.s1,
-        longSignal: barNifty.longSignal,
-        shortSignal: barNifty.shortSignal
-      } : null,
-      ce: barCE ? {
-        symbol: barCE.symbol,
-        close: barCE.close,
-        open: barCE.open,
-        high: barCE.high,
-        low: barCE.low,
-        ema9: barCE.ema9,
-        pp: barCE.pp,
-        rmiCenter: barCE.rmiCenter,
-        longStop: barCE.longStop,
-        shortStop: barCE.shortStop,
-        longSignal: barCE.longSignal,
-        shortSignal: barCE.shortSignal,
-        emaBuyHM: barCE.emaBuyHM
-      } : null,
-      pe: barPE ? {
-        symbol: barPE.symbol,
-        close: barPE.close,
-        open: barPE.open,
-        high: barPE.high,
-        low: barPE.low,
-        ema9: barPE.ema9,
-        pp: barPE.pp,
-        rmiCenter: barPE.rmiCenter,
-        longStop: barPE.longStop,
-        shortStop: barPE.shortStop,
-        longSignal: barPE.longSignal,
-        shortSignal: barPE.shortSignal,
-        emaBuyHM: barPE.emaBuyHM
-      } : null,
+      captureDelaySec: captureDelaySec,
+      captureTiming: timing,
+      spot: this.serializeSyncedBar(barNifty),
+      ce: this.serializeSyncedBar(barCE),
+      pe: this.serializeSyncedBar(barPE),
       trade: executedTrade,
       skipped: skippedTrade
     };
@@ -671,6 +797,41 @@ class LiveWaterfallEngine {
     });
 
     this.saveSessionSnapshot();
+  }
+
+  /**
+   * Persist full indicator snapshot for syncedBars (Spot, CE, PE) so sessions & CSV exports retain parity.
+   */
+  serializeSyncedBar(bar) {
+    if (!bar) return null;
+    return {
+      symbol: bar.symbol,
+      close: bar.close,
+      open: bar.open,
+      high: bar.high,
+      low: bar.low,
+      ema9: bar.ema9,
+      ema20: bar.ema20,
+      ema200: bar.ema200,
+      vwap: bar.vwap,
+      pp: bar.pp,
+      r1: bar.r1,
+      s1: bar.s1,
+      r3: bar.r3,
+      s3: bar.s3,
+      cr: bar.cr,
+      cs: bar.cs,
+      rmiCenter: bar.rmiCenter,
+      longStop: bar.longStop,
+      shortStop: bar.shortStop,
+      longSignal: bar.longSignal,
+      shortSignal: bar.shortSignal,
+      emaBuyHM: bar.emaBuyHM,
+      emaSellHM: bar.emaSellHM,
+      rsi: bar.rsi,
+      volStrength: bar.volStrength,
+      priceStrength: bar.priceStrength
+    };
   }
 
   deriveMissingIndicators(bar, prevBar) {
@@ -737,10 +898,16 @@ class LiveWaterfallEngine {
 
     const peakHigh = active.maxHigh ? Math.max(active.maxHigh, exitPrice) : exitPrice;
     const maxPointsRun = Math.round((peakHigh - active.entryPrice) * 100) / 100;
+    const troughLow = active.minLow !== undefined ? Math.min(active.minLow, exitPrice) : exitPrice;
+    const minPointsRun = Math.round((troughLow - active.entryPrice) * 100) / 100;
 
+    const normalizedEntryTime = (active.entryTime && /^\d{2}:\d{2}$/.test(active.entryTime))
+      ? `${this.session.dayKey}T${active.entryTime}:00+05:30`
+      : active.entryTime;
     const tradeRecord = {
       ...active,
       id: `T${this.session.state.executedTrades.length + 1}`,
+      entryTime: normalizedEntryTime,
       exitTime: `${this.session.dayKey}T${timeOnly}:00+05:30`,
       exitPrice: exitPrice,
       exitReason: reason,
@@ -751,6 +918,8 @@ class LiveWaterfallEngine {
       isWin: netPnL > 0,
       peakHigh: peakHigh,
       maxPointsRun: maxPointsRun,
+      troughLow: troughLow,
+      minPointsRun: minPointsRun,
       is25pointsReached: maxPointsRun >= 25.0,
       is30pointsReached: maxPointsRun >= 30.0,
       is50pointsReached: maxPointsRun >= 50.0,
@@ -813,6 +982,14 @@ class LiveWaterfallEngine {
     const runner30Trades = executed.filter(t => t.is30pointsReached || (t.maxPointsRun >= 30.0) || t.milestones?.pts30?.reached).length;
     const runner50Trades = executed.filter(t => t.is50pointsReached || (t.maxPointsRun >= 50.0) || t.milestones?.pts50?.reached).length;
 
+    const syncDelays = (this.session.syncedBars || [])
+      .map(b => b.captureDelaySec)
+      .filter(v => v !== null && v !== undefined && !isNaN(v));
+    const maxCaptureDelaySec = syncDelays.length ? Math.max(...syncDelays) : null;
+    const avgCaptureDelaySec = syncDelays.length
+      ? Math.round((syncDelays.reduce((a, b) => a + b, 0) / syncDelays.length) * 10) / 10
+      : null;
+
     return {
       totalTrades,
       winTrades: winTrades.length,
@@ -831,6 +1008,8 @@ class LiveWaterfallEngine {
       riskReward,
       maxDrawdown: Math.round(maxDrawdown * 100) / 100,
       skippedTradesCount: skipped.length,
+      maxCaptureDelaySec,
+      avgCaptureDelaySec,
       runner25Trades,
       runner30Trades,
       runner50Trades,

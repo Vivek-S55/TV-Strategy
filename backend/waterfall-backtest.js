@@ -63,7 +63,165 @@ function parseCSV(content) {
 
   // Sort chronologically
   bars.sort((a, b) => (a.time > b.time ? 1 : -1));
+
+  // Derive missing EMAs (e.g. from webhook-reconstructed CSV rows with blank EMA cells)
+  for (let i = 0; i < bars.length; i++) {
+    const bar = bars[i];
+    const prevBar = i > 0 ? bars[i - 1] : null;
+    if (bar.ema9 == null || isNaN(bar.ema9)) {
+      bar.ema9 = (prevBar && prevBar.ema9 != null)
+        ? Math.round(((bar.close * (2 / 10)) + (prevBar.ema9 * (8 / 10))) * 100) / 100
+        : bar.close;
+    }
+    if (bar.ema20 == null || isNaN(bar.ema20)) {
+      bar.ema20 = (prevBar && prevBar.ema20 != null)
+        ? Math.round(((bar.close * (2 / 21)) + (prevBar.ema20 * (19 / 21))) * 100) / 100
+        : bar.close;
+    }
+    if (bar.ema200 == null || isNaN(bar.ema200)) {
+      bar.ema200 = (prevBar && prevBar.ema200 != null)
+        ? Math.round(((bar.close * (2 / 201)) + (prevBar.ema200 * (199 / 201))) * 100) / 100
+        : bar.close;
+    }
+  }
   return bars;
+}
+
+/**
+ * Loads normalized 3m bars for a given day from data/live_webhooks_<dayKey>.jsonl (or .json)
+ * as a seamless fallback when Chartsdata/ CSV exports are not yet present.
+ */
+function loadWebhookBarsForDay(dataDir, dayKey) {
+  const jsonlPath = path.join(dataDir, `live_webhooks_${dayKey}.jsonl`);
+  const jsonPath = path.join(dataDir, `live_webhooks_${dayKey}.json`);
+  let rawItems = [];
+
+  if (fs.existsSync(jsonlPath)) {
+    const lines = fs.readFileSync(jsonlPath, 'utf8').split('\n').filter(Boolean);
+    for (const line of lines) {
+      try {
+        rawItems.push(JSON.parse(line));
+      } catch (e) { }
+    }
+  } else if (fs.existsSync(jsonPath)) {
+    try {
+      rawItems = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
+    } catch (e) { }
+  }
+
+  const maps = { SPOT: new Map(), CE: new Map(), PE: new Map() };
+  for (const item of rawItems) {
+    const p = item && item.payload ? item.payload : item;
+    if (!p || !p.time) continue;
+
+    const sym = String(p.symbol || '').toUpperCase();
+    let role = null;
+    if (sym === 'NIFTY' || sym === 'NIFTY1!' || p.chartRole === 'SPOT') role = 'SPOT';
+    else if (/C\d+$/i.test(sym) || sym.includes('CE')) role = 'CE';
+    else if (/P\d+$/i.test(sym) || sym.includes('PE')) role = 'PE';
+    if (!role) continue;
+
+    const ms = Number(p.time);
+    if (isNaN(ms)) continue;
+    const istIso = new Date(ms + 19800000).toISOString();
+    const barDay = istIso.slice(0, 10);
+    const timeOnly = istIso.slice(11, 16);
+    if (barDay !== dayKey) continue;
+
+    const close = parseFloat(p.close);
+    if (isNaN(close)) continue;
+
+    maps[role].set(timeOnly, {
+      time: `${barDay}T${timeOnly}:00+05:30`,
+      open: parseFloat(p.open) || close,
+      high: parseFloat(p.high) || close,
+      low: parseFloat(p.low) || close,
+      close,
+      longSignal: parseFloat(p.longSignal) === 1 ? 1 : 0,
+      shortSignal: parseFloat(p.shortSignal) === 1 ? 1 : 0,
+      ema9: p.ema9 != null ? parseFloat(p.ema9) : null,
+      ema20: p.ema20 != null ? parseFloat(p.ema20) : null,
+      emaBuyHM: parseFloat(p.emaBuyHM) === 1 ? 1 : 0,
+      vwap: p.vwap != null ? parseFloat(p.vwap) : null,
+      rsi: p.rsi != null ? parseFloat(p.rsi) : null,
+      volStrength: p.volStrength != null ? parseFloat(p.volStrength) : null,
+      priceStrength: p.priceStrength != null ? parseFloat(p.priceStrength) : null,
+      longStop: p.longStop != null ? parseFloat(p.longStop) : null,
+      shortStop: p.shortStop != null ? parseFloat(p.shortStop) : null,
+      rmiCenter: p.rmiCenter != null ? parseFloat(p.rmiCenter) : null,
+      pp: p.pp != null ? parseFloat(p.pp) : null,
+      cr: p.cr != null ? parseFloat(p.cr) : null,
+      cs: p.cs != null ? parseFloat(p.cs) : null,
+      r1: p.r1 != null ? parseFloat(p.r1) : null,
+      r3: p.r3 != null ? parseFloat(p.r3) : null,
+      s1: p.s1 != null ? parseFloat(p.s1) : null,
+      s3: p.s3 != null ? parseFloat(p.s3) : null,
+      ema200: p.ema200 != null ? parseFloat(p.ema200) : null,
+      day: barDay,
+      timeOnly
+    });
+  }
+
+  const toSorted = (m) => Array.from(m.values()).sort((a, b) => (a.time > b.time ? 1 : -1));
+  return { SPOT: toSorted(maps.SPOT), CE: toSorted(maps.CE), PE: toSorted(maps.PE) };
+}
+
+/**
+ * Computes real TradingView webhook capture delay metrics (max seconds after 3m bar close)
+ * for days with authentic live webhook logs in data/live_webhooks_<dayKey>.jsonl.
+ */
+function loadWebhookTimingMap(dataDir, dayKey) {
+  const timingMap = new Map();
+  const jsonlPath = path.join(dataDir, `live_webhooks_${dayKey}.jsonl`);
+  if (!fs.existsSync(jsonlPath)) return timingMap;
+
+  const lines = fs.readFileSync(jsonlPath, 'utf8').split('\n').filter(Boolean);
+  const perBar = new Map();
+  for (const line of lines) {
+    let item;
+    try { item = JSON.parse(line); } catch (e) { continue; }
+    if (!item || !item.ts || !item.payload || !item.payload.time) continue;
+
+    const p = item.payload;
+    const barOpenMs = Number(p.time);
+    const arrivedMs = Date.parse(item.ts);
+    if (isNaN(barOpenMs) || isNaN(arrivedMs)) continue;
+
+    // Ignore synthetic CSV replay builders where ts was stamped at barOpenMs + 3s
+    const barCloseMs = barOpenMs + 180000;
+    if (arrivedMs < barCloseMs - 5000) continue;
+
+    const sym = String(p.symbol || '').toUpperCase();
+    let role = null;
+    if (sym === 'NIFTY' || sym === 'NIFTY1!' || p.chartRole === 'SPOT') role = 'spot';
+    else if (/C\d+$/i.test(sym) || sym.includes('CE')) role = 'ce';
+    else if (/P\d+$/i.test(sym) || sym.includes('PE')) role = 'pe';
+    if (!role) continue;
+
+    const istIso = new Date(barOpenMs + 19800000).toISOString();
+    const barDay = istIso.slice(0, 10);
+    const timeOnly = istIso.slice(11, 16);
+    if (barDay !== dayKey) continue;
+
+    if (!perBar.has(timeOnly)) perBar.set(timeOnly, { arrived: [], legDelaysSec: {} });
+    const entry = perBar.get(timeOnly);
+    const delaySec = Math.max(0, Math.round(((arrivedMs - barCloseMs) / 1000) * 10) / 10);
+    entry.arrived.push({ delaySec, arrivedMs });
+    entry.legDelaysSec[role] = delaySec;
+  }
+
+  for (const [timeOnly, info] of perBar) {
+    if (!info.arrived.length) continue;
+    const maxDelay = Math.max(...info.arrived.map(x => x.delaySec));
+    const minArr = Math.min(...info.arrived.map(x => x.arrivedMs));
+    const maxArr = Math.max(...info.arrived.map(x => x.arrivedMs));
+    timingMap.set(timeOnly, {
+      captureDelaySec: maxDelay,
+      legSpreadSec: Math.round(((maxArr - minArr) / 1000) * 10) / 10,
+      legDelaysSec: info.legDelaysSec
+    });
+  }
+  return timingMap;
 }
 
 /**
@@ -77,6 +235,7 @@ function parseCSV(content) {
 // Helper: resolve option file dynamically based on existing files in chartsDir (including subdirectories like October-expiry)
 function resolveOptionFile(chartsDir, fileOrStrike) {
   if (fs.existsSync(path.join(chartsDir, fileOrStrike))) return fileOrStrike;
+  if (fs.existsSync(path.join(chartsDir, '..', 'data', fileOrStrike))) return path.join('..', 'data', fileOrStrike);
   const match = fileOrStrike.match(/([CP])(\d+)/i) || fileOrStrike.match(/(\d+)\s*([CP]E)/i);
   if (match) {
     let type, strike;
@@ -393,15 +552,120 @@ const SINGLE_PRIMARY_ASSIGNMENTS = {
     dayLabel: 'Thursday, Nov 26',
     niftyOpen: 25877.05,
     refStrike: 25900,
-    CE: ['NSE_NIFTY261201C25700, 3.csv'],
-    PE: ['NSE_NIFTY261201P26000, 3.csv']
+    CE: ['NSE_NIFTY261201C25700, 3 (1).csv'],
+    PE: ['NSE_NIFTY261201P26000, 3 (2).csv']
   },
   '2026-11-27': {
     dayLabel: 'Friday, Nov 27',
     niftyOpen: 25839.75,
     refStrike: 25850,
-    CE: ['NSE_NIFTY261201C25600, 3.csv'],
-    PE: ['NSE_NIFTY261201P26000, 3 (1).csv']
+    CE: ['NSE_NIFTY261201C25600, 3 (1).csv'],
+    PE: ['NSE_NIFTY261201P26000, 3 (2).csv']
+  },
+  '2026-11-30': {
+    dayLabel: 'Monday, Nov 30',
+    niftyOpen: 25824.15,
+    refStrike: 25800,
+    CE: ['NSE_NIFTY261201C25600, 3 (1).csv'],
+    PE: ['NSE_NIFTY261201P25900, 3.csv']
+  },
+  '2026-12-01': {
+    dayLabel: 'Tuesday, Dec 1',
+    niftyOpen: 25951.75,
+    refStrike: 25950,
+    CE: ['NSE_NIFTY261201C25800, 3.csv'],
+    PE: ['NSE_NIFTY261201P26100, 3.csv']
+  },
+  '2026-12-02': {
+    dayLabel: 'Wednesday, Dec 2',
+    niftyOpen: 25808.90,
+    refStrike: 25800,
+    CE: ['NSE_NIFTY261208C25500, 3.csv'],
+    PE: ['NSE_NIFTY261208P25900, 3.csv']
+  },
+  '2026-12-03': {
+    dayLabel: 'Thursday, Dec 3',
+    niftyOpen: 25760.10,
+    refStrike: 25750,
+    CE: ['NSE_NIFTY261208C25650, 3.csv'],
+    PE: ['NSE_NIFTY261208P25900, 3.csv']
+  },
+  '2026-12-04': {
+    dayLabel: 'Friday, Dec 4',
+    niftyOpen: 25581.35,
+    refStrike: 25600,
+    CE: ['NSE_NIFTY261208C25650, 3.csv'],
+    PE: ['NSE_NIFTY261208P25900, 3.csv']
+  },
+  '2026-12-07': {
+    dayLabel: 'Monday, Dec 7',
+    niftyOpen: 25730.80,
+    refStrike: 25750,
+    CE: ['NSE_NIFTY261208C25600, 3.csv'],
+    PE: ['NSE_NIFTY261208P26000, 3.csv']
+  },
+  '2026-12-08': {
+    dayLabel: 'Tuesday, Dec 8',
+    niftyOpen: 25885.90,
+    refStrike: 25900,
+    CE: ['NSE_NIFTY261208C25600, 3.csv'],
+    PE: ['NSE_NIFTY261208P26000, 3.csv']
+  },
+  '2026-12-09': {
+    dayLabel: 'Wednesday, Dec 9',
+    niftyOpen: 25957.65,
+    refStrike: 25950,
+    CE: ['NSE_NIFTY261215C25900, 3.csv'],
+    PE: ['NSE_NIFTY261215P26000, 3.csv']
+  },
+  '2026-12-10': {
+    dayLabel: 'Thursday, Dec 10',
+    niftyOpen: 25959.00,
+    refStrike: 25950,
+    CE: ['NSE_NIFTY261215C25800, 3.csv'],
+    PE: ['NSE_NIFTY261215P26000, 3.csv']
+  },
+  '2026-12-11': {
+    dayLabel: 'Friday, Dec 11',
+    niftyOpen: 25591.30,
+    refStrike: 25600,
+    CE: ['NSE_NIFTY261215C25500, 3.csv'],
+    PE: ['NSE_NIFTY261215P25800, 3.csv']
+  },
+  '2026-12-14': {
+    dayLabel: 'Monday, Dec 14',
+    niftyOpen: 25958.00,
+    refStrike: 25950,
+    CE: ['NSE_NIFTY261215C25800, 3.csv'],
+    PE: ['NSE_NIFTY261215P26000, 3.csv']
+  },
+  '2026-12-15': {
+    dayLabel: 'Tuesday, Dec 15',
+    niftyOpen: 25992.35,
+    refStrike: 26000,
+    CE: ['NSE_NIFTY261215C25800, 3.csv'],
+    PE: ['NSE_NIFTY261215P26200, 3.csv']
+  },
+  '2026-12-16': {
+    dayLabel: 'Wednesday, Dec 16',
+    niftyOpen: 25801.50,
+    refStrike: 25800,
+    CE: ['NSE_NIFTY261222C25700, 3.csv'],
+    PE: ['NSE_NIFTY261222P26100, 3.csv']
+  },
+  '2026-12-17': {
+    dayLabel: 'Thursday, Dec 17',
+    niftyOpen: 25585.20,
+    refStrike: 25600,
+    CE: ['NSE_NIFTY261222C25400, 3.csv'],
+    PE: ['NSE_NIFTY261222P25800, 3.csv']
+  },
+  '2026-12-18': {
+    dayLabel: 'Friday, Dec 18',
+    niftyOpen: 25716.70,
+    refStrike: 25700,
+    CE: ['NSE_NIFTY261222C25500, 3.csv'],
+    PE: ['NSE_NIFTY261222P25900, 3.csv']
   }
 };
 
@@ -669,15 +933,120 @@ const MULTI_STRIKE_ASSIGNMENTS = {
     dayLabel: 'Thursday, Nov 26',
     niftyOpen: 25877.05,
     refStrike: 25900,
-    CE: ['NSE_NIFTY261201C25700, 3.csv'],
-    PE: ['NSE_NIFTY261201P26000, 3.csv']
+    CE: ['NSE_NIFTY261201C25700, 3 (1).csv'],
+    PE: ['NSE_NIFTY261201P26000, 3 (2).csv']
   },
   '2026-11-27': {
     dayLabel: 'Friday, Nov 27',
     niftyOpen: 25839.75,
     refStrike: 25850,
-    CE: ['NSE_NIFTY261201C25600, 3.csv'],
-    PE: ['NSE_NIFTY261201P26000, 3 (1).csv']
+    CE: ['NSE_NIFTY261201C25600, 3 (1).csv'],
+    PE: ['NSE_NIFTY261201P26000, 3 (2).csv']
+  },
+  '2026-11-30': {
+    dayLabel: 'Monday, Nov 30',
+    niftyOpen: 25824.15,
+    refStrike: 25800,
+    CE: ['NSE_NIFTY261201C25600, 3 (1).csv'],
+    PE: ['NSE_NIFTY261201P25900, 3.csv']
+  },
+  '2026-12-01': {
+    dayLabel: 'Tuesday, Dec 1',
+    niftyOpen: 25951.75,
+    refStrike: 25950,
+    CE: ['NSE_NIFTY261201C25800, 3.csv'],
+    PE: ['NSE_NIFTY261201P26100, 3.csv']
+  },
+  '2026-12-02': {
+    dayLabel: 'Wednesday, Dec 2',
+    niftyOpen: 25808.90,
+    refStrike: 25800,
+    CE: ['NSE_NIFTY261208C25500, 3.csv'],
+    PE: ['NSE_NIFTY261208P25900, 3.csv']
+  },
+  '2026-12-03': {
+    dayLabel: 'Thursday, Dec 3',
+    niftyOpen: 25760.10,
+    refStrike: 25750,
+    CE: ['NSE_NIFTY261208C25650, 3.csv'],
+    PE: ['NSE_NIFTY261208P25900, 3.csv']
+  },
+  '2026-12-04': {
+    dayLabel: 'Friday, Dec 4',
+    niftyOpen: 25581.35,
+    refStrike: 25600,
+    CE: ['NSE_NIFTY261208C25650, 3.csv'],
+    PE: ['NSE_NIFTY261208P25900, 3.csv']
+  },
+  '2026-12-07': {
+    dayLabel: 'Monday, Dec 7',
+    niftyOpen: 25730.80,
+    refStrike: 25750,
+    CE: ['NSE_NIFTY261208C25600, 3.csv'],
+    PE: ['NSE_NIFTY261208P26000, 3.csv']
+  },
+  '2026-12-08': {
+    dayLabel: 'Tuesday, Dec 8',
+    niftyOpen: 25885.90,
+    refStrike: 25900,
+    CE: ['NSE_NIFTY261208C25600, 3.csv'],
+    PE: ['NSE_NIFTY261208P26000, 3.csv']
+  },
+  '2026-12-09': {
+    dayLabel: 'Wednesday, Dec 9',
+    niftyOpen: 25957.65,
+    refStrike: 25950,
+    CE: ['NSE_NIFTY261215C25900, 3.csv'],
+    PE: ['NSE_NIFTY261215P26000, 3.csv']
+  },
+  '2026-12-10': {
+    dayLabel: 'Thursday, Dec 10',
+    niftyOpen: 25959.00,
+    refStrike: 25950,
+    CE: ['NSE_NIFTY261215C25800, 3.csv'],
+    PE: ['NSE_NIFTY261215P26000, 3.csv']
+  },
+  '2026-12-11': {
+    dayLabel: 'Friday, Dec 11',
+    niftyOpen: 25591.30,
+    refStrike: 25600,
+    CE: ['NSE_NIFTY261215C25500, 3.csv'],
+    PE: ['NSE_NIFTY261215P25800, 3.csv']
+  },
+  '2026-12-14': {
+    dayLabel: 'Monday, Dec 14',
+    niftyOpen: 25958.00,
+    refStrike: 25950,
+    CE: ['NSE_NIFTY261215C25800, 3.csv'],
+    PE: ['NSE_NIFTY261215P26000, 3.csv']
+  },
+  '2026-12-15': {
+    dayLabel: 'Tuesday, Dec 15',
+    niftyOpen: 25992.35,
+    refStrike: 26000,
+    CE: ['NSE_NIFTY261215C25800, 3.csv'],
+    PE: ['NSE_NIFTY261215P26200, 3.csv']
+  },
+  '2026-12-16': {
+    dayLabel: 'Wednesday, Dec 16',
+    niftyOpen: 25801.50,
+    refStrike: 25800,
+    CE: ['NSE_NIFTY261222C25700, 3.csv'],
+    PE: ['NSE_NIFTY261222P26100, 3.csv']
+  },
+  '2026-12-17': {
+    dayLabel: 'Thursday, Dec 17',
+    niftyOpen: 25585.20,
+    refStrike: 25600,
+    CE: ['NSE_NIFTY261222C25400, 3.csv'],
+    PE: ['NSE_NIFTY261222P25800, 3.csv']
+  },
+  '2026-12-18': {
+    dayLabel: 'Friday, Dec 18',
+    niftyOpen: 25716.70,
+    refStrike: 25700,
+    CE: ['NSE_NIFTY261222C25500, 3.csv'],
+    PE: ['NSE_NIFTY261222P25900, 3.csv']
   }
 };
 
@@ -699,10 +1068,15 @@ function cleanStrikeName(filename) {
 function resolveNiftyPath(chartsDir, dayKey) {
   const searchDirs = [
     chartsDir,
+    path.join(chartsDir, '..', 'data'),
     path.join(chartsDir, '..', 'Backup-charts', 'Backuptill-13nov'),
     path.join(chartsDir, '..', 'Backup-charts')
   ];
   const candidates = [
+    'NSE_NIFTY, 3 (17).csv',
+    'NSE_NIFTY, 3 (16).csv',
+    'NSE_NIFTY, 3 (15).csv',
+    'NSE_NIFTY, 3 (14).csv',
     'NSE_NIFTY, 3 (13).csv',
     'NSE_NIFTY, 3 (12).csv',
     'NSE_NIFTY, 3 (11).csv',
@@ -752,11 +1126,22 @@ function runConfluenceDay(dayKey, dayCfg, options = {}) {
   const opts = rules.normalizeOptions({ ...options, chartsDir });
 
   const niftyPath = resolveNiftyPath(chartsDir, dayKey);
-  const niftyBars = parseCSV(fs.readFileSync(niftyPath, "utf8")).filter(b => b.day === dayKey);
+  let niftyBars = (niftyPath && fs.existsSync(niftyPath)) ? parseCSV(fs.readFileSync(niftyPath, "utf8")).filter(b => b.day === dayKey) : [];
   const ceFile = resolveOptionFile(chartsDir, dayCfg.CE[0]);
   const peFile = resolveOptionFile(chartsDir, dayCfg.PE[0]);
-  const ceBars = parseCSV(fs.readFileSync(path.join(chartsDir, ceFile), "utf8")).filter(b => b.day === dayKey);
-  const peBars = parseCSV(fs.readFileSync(path.join(chartsDir, peFile), "utf8")).filter(b => b.day === dayKey);
+  const cePath = path.join(chartsDir, ceFile);
+  const pePath = path.join(chartsDir, peFile);
+  let ceBars = fs.existsSync(cePath) ? parseCSV(fs.readFileSync(cePath, "utf8")).filter(b => b.day === dayKey) : [];
+  let peBars = fs.existsSync(pePath) ? parseCSV(fs.readFileSync(pePath, "utf8")).filter(b => b.day === dayKey) : [];
+
+  if (!niftyBars.length || !ceBars.length || !peBars.length) {
+    const dataDir = path.join(chartsDir, '..', 'data');
+    const webhookBars = loadWebhookBarsForDay(dataDir, dayKey);
+    if (!niftyBars.length && webhookBars.SPOT.length) niftyBars = webhookBars.SPOT;
+    if (!ceBars.length && webhookBars.CE.length) ceBars = webhookBars.CE;
+    if (!peBars.length && webhookBars.PE.length) peBars = webhookBars.PE;
+  }
+  const webhookTimingMap = loadWebhookTimingMap(path.join(chartsDir, '..', 'data'), dayKey);
 
   const ceMap = new Map(ceBars.map(b => [b.timeOnly, b]));
   const peMap = new Map(peBars.map(b => [b.timeOnly, b]));
@@ -800,6 +1185,11 @@ function runConfluenceDay(dayKey, dayCfg, options = {}) {
     const prevCE = prevT ? ceMap.get(prevT) : null;
     const prevPE = prevT ? peMap.get(prevT) : null;
 
+    const prevActive = state.activeTrade;
+    const prevExecLen = state.executedTrades.length;
+    const prevSkipLen = state.skippedTrades.length;
+    const evalStartMs = Date.now();
+
     rules.processConfluenceBar({
       t, i, times,
       barCE, barPE, barNifty,
@@ -811,6 +1201,33 @@ function runConfluenceDay(dayKey, dayCfg, options = {}) {
       lastCEPrice, lastPEPrice,
       peMap, ceMap, niftyMap
     });
+
+    const evalMs = Date.now() - evalStartMs;
+    const whTiming = webhookTimingMap.get(t) || null;
+    const barTiming = whTiming
+      ? { ...whTiming, processMs: evalMs }
+      : { captureDelaySec: null, legSpreadSec: null, processMs: evalMs, source: 'csv' };
+    const barCaptureSec = whTiming ? whTiming.captureDelaySec : null;
+
+    if (!prevActive && state.activeTrade) {
+      state.activeTrade.captureDelaySec = barCaptureSec;
+      state.activeTrade.captureTiming = barTiming;
+    }
+    if (state.executedTrades.length > prevExecLen) {
+      for (let ei = prevExecLen; ei < state.executedTrades.length; ei++) {
+        const tr = state.executedTrades[ei];
+        if (tr.captureDelaySec === undefined) tr.captureDelaySec = barCaptureSec;
+        tr.exitDelaySec = barCaptureSec;
+        if (!tr.captureTiming) tr.captureTiming = barTiming;
+      }
+    }
+    if (state.skippedTrades.length > prevSkipLen) {
+      for (let si = prevSkipLen; si < state.skippedTrades.length; si++) {
+        const sk = state.skippedTrades[si];
+        sk.captureDelaySec = barCaptureSec;
+        sk.captureTiming = barTiming;
+      }
+    }
   }
 
   return { executedTrades: state.executedTrades, skippedTrades: state.skippedTrades };
@@ -857,13 +1274,15 @@ function runWaterfallBacktest(options = {}) {
   const maxZoneWidth = options.maxZoneWidth !== undefined ? parseFloat(options.maxZoneWidth) : 20.0;
   const zoneRetracementPct = options.zoneRetracementPct !== undefined ? parseFloat(options.zoneRetracementPct) : 0.50;
   const stagnationBars = options.stagnationBars !== undefined ? parseInt(options.stagnationBars, 10) : 10;
+  const stagnationNegWaitBars = options.stagnationNegWaitBars !== undefined ? parseInt(options.stagnationNegWaitBars, 10) : 2;
+  const blockLateDayNakedCE = false;
   const minConfluence = options.minConfluence !== undefined ? parseInt(options.minConfluence, 10) : 2;
-  const enableCPRExits = options.enableCPRExits !== undefined ? (options.enableCPRExits === true || options.enableCPRExits === 'true') : true;
+  const enableCPRExits = options.enableCPRExits !== undefined ? (options.enableCPRExits === true || options.enableCPRExits === 'true') : false;
   const enableHMVolExit = options.enableHMVolExit !== undefined ? (options.enableHMVolExit === true || options.enableHMVolExit === 'true') : true;
   const filterFalseRejections = options.filterFalseRejections !== undefined ? (options.filterFalseRejections === true || options.filterFalseRejections === 'true') : true;
   const enableStrictBull = options.enableStrictBull !== undefined ? (options.enableStrictBull === true || options.enableStrictBull === 'true') : true;
   const enableStrictBear = options.enableStrictBear !== undefined ? (options.enableStrictBear === true || options.enableStrictBear === 'true') : true;
-  const enableHammerContinuation = options.enableHammerContinuation !== undefined ? (options.enableHammerContinuation === true || options.enableHammerContinuation === 'true') : true;
+  const enableHammerContinuation = options.enableHammerContinuation !== undefined ? (options.enableHammerContinuation === true || options.enableHammerContinuation === 'true') : false;
   const enableCELineBounce = false; // Always disabled
   const enableNifty9EMAAlignment = options.enableNifty9EMAAlignment !== undefined ? (options.enableNifty9EMAAlignment === true || options.enableNifty9EMAAlignment === 'true') : true;
   const enableCounterBreakoutExit = options.enableCounterBreakoutExit !== undefined ? (options.enableCounterBreakoutExit === true || options.enableCounterBreakoutExit === 'true') : true;
@@ -878,9 +1297,9 @@ function runWaterfallBacktest(options = {}) {
   const cprCeilingBuffer = options.cprCeilingBuffer !== undefined ? parseFloat(options.cprCeilingBuffer) : 5.0;
   const openingCprBuffer = options.openingCprBuffer !== undefined ? parseFloat(options.openingCprBuffer) : 8.0;
   const enableSpotCPRConflictFilter = options.enableSpotCPRConflictFilter !== undefined ? (options.enableSpotCPRConflictFilter === true || options.enableSpotCPRConflictFilter === 'true') : true;
-  const enableOpeningClimaxFilter = options.enableOpeningClimaxFilter !== undefined ? (options.enableOpeningClimaxFilter === true || options.enableOpeningClimaxFilter === 'true') : true;
+  const enableOpeningClimaxFilter = options.enableOpeningClimaxFilter !== undefined ? (options.enableOpeningClimaxFilter === true || options.enableOpeningClimaxFilter === 'true') : false;
   const maxClimaxStretch = options.maxClimaxStretch !== undefined ? parseFloat(options.maxClimaxStretch) : 35.0;
-  const enableBounceExhaustionFilter = options.enableBounceExhaustionFilter !== undefined ? (options.enableBounceExhaustionFilter === true || options.enableBounceExhaustionFilter === 'true') : true;
+  const enableBounceExhaustionFilter = options.enableBounceExhaustionFilter !== undefined ? (options.enableBounceExhaustionFilter === true || options.enableBounceExhaustionFilter === 'true') : false;
   const maxBounceUpperWick = options.maxBounceUpperWick !== undefined ? parseFloat(options.maxBounceUpperWick) : 12.0;
   const maxBounceTwoBarRange = options.maxBounceTwoBarRange !== undefined ? parseFloat(options.maxBounceTwoBarRange) : 65.0;
   const enableCPRReversalEntry = options.enableCPRReversalEntry !== undefined ? (options.enableCPRReversalEntry === true || options.enableCPRReversalEntry === 'true') : true;
@@ -889,7 +1308,7 @@ function runWaterfallBacktest(options = {}) {
   const enableRMIReclaimEntry = options.enableRMIReclaimEntry !== undefined ? (options.enableRMIReclaimEntry === true || options.enableRMIReclaimEntry === 'true') : true;
   const enableCandleBTrendBreakout = options.enableCandleBTrendBreakout !== undefined ? (options.enableCandleBTrendBreakout === true || options.enableCandleBTrendBreakout === 'true') : true;
   const maxCandleBTrendSLDist = options.maxCandleBTrendSLDist !== undefined ? parseFloat(options.maxCandleBTrendSLDist) : 20.0;
-  const enableCELineWickBreakout = options.enableCELineWickBreakout !== undefined ? (options.enableCELineWickBreakout === true || options.enableCELineWickBreakout === 'true') : true;
+  const enableCELineWickBreakout = options.enableCELineWickBreakout !== undefined ? (options.enableCELineWickBreakout === true || options.enableCELineWickBreakout === 'true') : false;
   const maxCELineWickBreakoutSLDist = options.maxCELineWickBreakoutSLDist !== undefined ? parseFloat(options.maxCELineWickBreakoutSLDist) : 45.0;
   const enableDeadCatBounceGuard = options.enableDeadCatBounceGuard !== undefined ? (options.enableDeadCatBounceGuard === true || options.enableDeadCatBounceGuard === 'true') : true;
   const enableMacroRegimeInflection = options.enableMacroRegimeInflection !== undefined ? (options.enableMacroRegimeInflection === true || options.enableMacroRegimeInflection === 'true') : false;
@@ -899,11 +1318,22 @@ function runWaterfallBacktest(options = {}) {
   const maxConsecutiveLosses = options.maxConsecutiveLosses !== undefined ? parseInt(options.maxConsecutiveLosses, 10) : 2;
   const enableCPRSqueezeGuard = options.enableCPRSqueezeGuard !== undefined ? (options.enableCPRSqueezeGuard === true || options.enableCPRSqueezeGuard === 'true') : true;
   const enableUnifiedReclaim = options.enableUnifiedReclaim !== undefined ? (options.enableUnifiedReclaim === true || options.enableUnifiedReclaim === 'true') : true;
+  const enableUnifiedRMIQualityFilter = options.enableUnifiedRMIQualityFilter !== undefined ? (options.enableUnifiedRMIQualityFilter === true || options.enableUnifiedRMIQualityFilter === 'true') : true;
+  const enableCERejection200EMABounce = options.enableCERejection200EMABounce !== undefined ? (options.enableCERejection200EMABounce === true || options.enableCERejection200EMABounce === 'true') : true;
+  const enableMilestoneTrailingSL = options.enableMilestoneTrailingSL !== undefined ? (options.enableMilestoneTrailingSL === true || options.enableMilestoneTrailingSL === 'true') : false;
+  const enableHighRunnerFloor = options.enableHighRunnerFloor !== undefined ? (options.enableHighRunnerFloor === true || options.enableHighRunnerFloor === 'true') : true;
+  const enableBuyZoneBounce = options.enableBuyZoneBounce !== undefined ? (options.enableBuyZoneBounce === true || options.enableBuyZoneBounce === 'true') : true;
+  const enableBuyZone9EMAReclaim = options.enableBuyZone9EMAReclaim !== undefined ? (options.enableBuyZone9EMAReclaim === true || options.enableBuyZone9EMAReclaim === 'true') : true;
+  const enableFailedBreakout3ChartExit = options.enableFailedBreakout3ChartExit !== undefined ? (options.enableFailedBreakout3ChartExit === true || options.enableFailedBreakout3ChartExit === 'true') : true;
+  const filterBuySignalUpperWick = options.filterBuySignalUpperWick !== undefined ? (options.filterBuySignalUpperWick === true || options.filterBuySignalUpperWick === 'true') : true;
+  const enableAfternoonBelow200EMAGuard = options.enableAfternoonBelow200EMAGuard !== undefined ? (options.enableAfternoonBelow200EMAGuard === true || options.enableAfternoonBelow200EMAGuard === 'true') : true;
+  const enableAfternoonClimaxCap = options.enableAfternoonClimaxCap !== undefined ? (options.enableAfternoonClimaxCap === true || options.enableAfternoonClimaxCap === 'true') : true;
+  const afternoonMaxBarRange = options.afternoonMaxBarRange !== undefined ? parseFloat(options.afternoonMaxBarRange) : 30.0;
   const enableCESpringboard = options.enableCESpringboard !== undefined ? (options.enableCESpringboard === true || options.enableCESpringboard === 'true') : true;
   const enableSpot200EMAGuard = options.enableSpot200EMAGuard !== undefined ? (options.enableSpot200EMAGuard === true || options.enableSpot200EMAGuard === 'true') : true;
   const fixedTarget = (options.fixedTarget !== undefined && options.fixedTarget !== '' && !isNaN(parseFloat(options.fixedTarget))) ? parseFloat(options.fixedTarget) : null;
 
-  const DEFAULT_DATE_FILTER = '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27';
+  const DEFAULT_DATE_FILTER = '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18';
   const dateFilter = options.dateFilter !== undefined ? options.dateFilter : DEFAULT_DATE_FILTER;
   let assignments = options.assignments;
   if (!assignments) {
@@ -998,6 +1428,8 @@ function runWaterfallBacktest(options = {}) {
         enableCELineBounce,
         enableNifty9EMAAlignment,
         enableCounterBreakoutExit,
+        stagnationNegWaitBars,
+        blockLateDayNakedCE,
         enableCandleBRMIReclaim,
         enableRMISupportHold,
         rmiSupportHoldThreshold,
@@ -1030,6 +1462,17 @@ function runWaterfallBacktest(options = {}) {
         maxConsecutiveLosses,
         enableCPRSqueezeGuard,
         enableUnifiedReclaim,
+        enableUnifiedRMIQualityFilter,
+        enableCERejection200EMABounce,
+        enableMilestoneTrailingSL,
+        enableHighRunnerFloor,
+        enableBuyZoneBounce,
+        enableBuyZone9EMAReclaim,
+        enableFailedBreakout3ChartExit,
+        filterBuySignalUpperWick,
+        enableAfternoonBelow200EMAGuard,
+        enableAfternoonClimaxCap,
+        afternoonMaxBarRange,
         enableCESpringboard,
         enableSpot200EMAGuard,
         fixedTarget
@@ -1114,6 +1557,9 @@ function runWaterfallBacktest(options = {}) {
           if (inPosition && activeTrade) {
             if (bar.high > (activeTrade.maxHigh || 0)) {
               activeTrade.maxHigh = bar.high;
+            }
+            if (activeTrade.minLow === undefined || bar.low < activeTrade.minLow) {
+              activeTrade.minLow = bar.low;
             }
             let shouldExit = false;
             let exitPrice = 0;
@@ -1261,6 +1707,8 @@ function runWaterfallBacktest(options = {}) {
 
               const peakHigh = activeTrade.maxHigh ? Math.max(activeTrade.maxHigh, exitPrice) : exitPrice;
               const maxPointsRun = Math.round((peakHigh - activeTrade.entryPrice) * 100) / 100;
+              const troughLow = activeTrade.minLow !== undefined ? Math.min(activeTrade.minLow, exitPrice) : exitPrice;
+              const minPointsRun = Math.round((troughLow - activeTrade.entryPrice) * 100) / 100;
               const is25pointsReached = maxPointsRun >= 25.0;
               const is30pointsReached = maxPointsRun >= 30.0;
               const is50pointsReached = maxPointsRun >= 50.0;
@@ -1301,6 +1749,8 @@ function runWaterfallBacktest(options = {}) {
                 isWin: netPnL > 0,
                 peakHigh: peakHigh,
                 maxPointsRun: maxPointsRun,
+                troughLow: troughLow,
+                minPointsRun: minPointsRun,
                 is25pointsReached: is25pointsReached,
                 is30pointsReached: is30pointsReached,
                 is50pointsReached: is50pointsReached
@@ -1978,6 +2428,8 @@ function runWaterfallBacktest(options = {}) {
         status: 'SKIPPED',
         isExecuted: false,
         skipReason: s.skipReason,
+        captureDelaySec: s.captureDelaySec ?? null,
+        captureTiming: s.captureTiming || null,
         cumulativeNet: null
       }))
     ].sort((a, b) => (a.entryTime > b.entryTime ? 1 : (a.entryTime < b.entryTime ? -1 : 0)))

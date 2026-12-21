@@ -44,6 +44,7 @@
     <a href="options-backtest.html" class="btn-outline" style="text-decoration:none; display:flex; align-items:center; gap:4px;" title="Options Backtest Engine">📊 Options BT</a>
     <button class="btn-outline" id="btnResetLiveSession" title="Reset Today's Waterfall Session">🔄 Reset Session</button>
     <button class="btn-outline" id="btnTelegramSettings" style="color:#38bdf8; border-color:rgba(56,189,248,0.4);" title="Configure Telegram mobile push notifications">📱 Telegram</button>
+    <button class="btn-outline" id="btnTestSound" onclick="if(window.playChime) window.playChime('entry');" title="Test & unlock trade entry/exit audio alert">🔊 Sound</button>
     <button class="btn-outline" id="btnMockSignal" title="Test a simulated 3-chart synchronized candle">🧪 Test 3-Chart Bar</button>
     <button class="btn-outline danger" id="btnClearSignals" title="Clear alerts">🗑 Clear</button>
   </div>
@@ -530,17 +531,19 @@
             <th>Exit Time</th>
             <th>Exit Price</th>
             <th>Exit Reason</th>
-            <th>Gross Pts</th>
-            <th title="Did the option premium reach +25 points or more above entry?">25 Pts Reached?</th>
-            <th title="Did the option premium reach +30 points or more above entry?">30 Pts Reached?</th>
-            <th title="Did the option premium reach +50 points or more above entry?">50 Pts Reached?</th>
-            <th>Net P&L (₹)</th>
+            <th class="th-sortable" data-sort="grossPoints" title="Click to sort by Gross Points">Gross Pts <span class="sort-ind">⇅</span></th>
+            <th class="th-sortable" data-sort="minPointsRun" title="Lowest points reached below/above entry while holding (MAE volatility gauge). Click to sort">Lowest Pts <span class="sort-ind">⇅</span></th>
+            <th class="th-sortable" data-sort="pts25" title="Did the option premium reach +25 points or more above entry? Click to sort">25 Pts Reached? <span class="sort-ind">⇅</span></th>
+            <th class="th-sortable" data-sort="pts30" title="Did the option premium reach +30 points or more above entry? Click to sort">30 Pts Reached? <span class="sort-ind">⇅</span></th>
+            <th class="th-sortable" data-sort="pts50" title="Did the option premium reach +50 points or more above entry? Click to sort">50 Pts Reached? <span class="sort-ind">⇅</span></th>
+            <th class="th-sortable" data-sort="netPnL" title="Click to sort by Net P&L (₹)">Net P&L (₹) <span class="sort-ind">⇅</span></th>
             <th>Duration</th>
+            <th class="th-sortable" data-sort="captureDelaySec" title="Max time taken after bar close to capture all 3 charts & finish processing">Sync Time <span class="sort-ind">⇅</span></th>
             <th>Reasoning / Skip Audit</th>
           </tr>
         </thead>
         <tbody id="tradeTableBody">
-          <tr class="log-empty-row"><td colspan="17" style="text-align: center; padding: 30px; color: var(--text-muted);">🟢 3-Chart synchronization active (Spot, CE, PE). Awaiting next 3-minute candle close...</td></tr>
+          <tr class="log-empty-row"><td colspan="18" style="text-align: center; padding: 30px; color: var(--text-muted);">🟢 3-Chart synchronization active (Spot, CE, PE). Awaiting next 3-minute candle close...</td></tr>
         </tbody>
       </table>
     </div>
@@ -686,6 +689,6 @@
 <!-- ═══════════════════════════════════════════════════ -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="scripts/dashboard.js?v=2.1"></script>
+<script src="scripts/dashboard.js?v=2.5"></script>
 </body>
 </html>

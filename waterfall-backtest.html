@@ -634,6 +634,28 @@
       z-index: 10;
       white-space: nowrap;
     }
+    .trade-table th.th-sortable {
+      cursor: pointer;
+      user-select: none;
+      transition: color 0.15s, background-color 0.15s;
+    }
+    .trade-table th.th-sortable:hover {
+      color: var(--text);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .trade-table th.th-sortable.sort-active {
+      color: var(--accent);
+    }
+    .sort-ind {
+      display: inline-block;
+      margin-left: 4px;
+      font-size: 10px;
+      opacity: 0.55;
+    }
+    .trade-table th.th-sortable.sort-active .sort-ind {
+      opacity: 1;
+      color: var(--accent);
+    }
     .trade-table td {
       padding: 8px 14px;
       border-bottom: 1px solid rgba(28, 46, 74, 0.4);
@@ -919,8 +941,8 @@
     <div class="strat-info">
       <span class="strat-pill" style="background: linear-gradient(135deg, #0284c7, #2563eb);">CONFLUENCE ENGINE FOCUS</span>
       <div>
-        <div class="strat-title">October 26 – November 20, 2026 • 3-Chart Lockstep Confluence Engine (Nifty Spot + CE + PE)</div>
-        <div class="strat-desc">Multi-day backtest across 19 trading sessions with synchronized 3-chart triangulation, zone width risk caps, and 2-chart confirmations.</div>
+        <div class="strat-title">October 26 – December 7, 2026 • 3-Chart Lockstep Confluence Engine (Nifty Spot + CE + PE)</div>
+        <div class="strat-desc">Multi-day backtest across 29 trading sessions with synchronized 3-chart triangulation, zone width risk caps, and 2-chart confirmations.</div>
       </div>
     </div>
 
@@ -967,10 +989,40 @@
           <span class="ctrl-label" style="cursor:pointer; color:var(--text); font-weight:600;">Unified Reclaim</span>
         </label>
       </div>
+      <div class="ctrl-item" title="Opposite Strike Chandelier Exit Rejection + Candidate 200 EMA Bounce (SL at 200 EMA - 2.50)">
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="chkCERejection200EMABounce" checked style="cursor:pointer; accent-color:#10b981;" />
+          <span class="ctrl-label" style="cursor:pointer; color:var(--text); font-weight:600;">CE Rej + 200EMA</span>
+        </label>
+      </div>
+      <div class="ctrl-item" title="Lock +2 / +15 / +25 pts trailing SL once trade reaches +25 / +35 / +50 pts MFE (unchecked by default)">
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="chkMilestoneTrailingSL" style="cursor:pointer; accent-color:#f59e0b;" />
+          <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Milestone Trailing SL</span>
+        </label>
+      </div>
+      <div class="ctrl-item" title="100+ MFE High-Runner Protected Floor: Lock +90 / +110 / +130 pts active trailing floor once MFE reaches +100 / +125 / +150 pts">
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="chkHighRunnerFloor" checked style="cursor:pointer; accent-color:#10b981;" />
+          <span class="ctrl-label" style="cursor:pointer; color:var(--text); font-weight:600;">100+ Runner Floor</span>
+        </label>
+      </div>
       <div class="ctrl-item" title="Chandelier Exit Springboard Entry (First-touch pullback with green bounce confirmation)">
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
           <input type="checkbox" id="chkCESpringboard" checked style="cursor:pointer; accent-color:#10b981;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text); font-weight:600;">CE Springboard</span>
+        </label>
+      </div>
+      <div class="ctrl-item" title="Persistent First Unbroken Buy Zone Pullback Bounce (1st attempt only, 09:50–14:30, close &gt;= 9 EMA - 10 pts)">
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="chkBuyZoneBounce" checked style="cursor:pointer; accent-color:#10b981;" />
+          <span class="ctrl-label" style="cursor:pointer; color:var(--text); font-weight:600;">Buy Zone Bounce</span>
+        </label>
+      </div>
+      <div class="ctrl-item" title="3-chart-origin Buy Zone dipped below 9 EMA inside zone and reclaimed green above 9 EMA and 1st candle high with 3-chart 9 EMA alignment">
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="chkBuyZone9EMAReclaim" checked style="cursor:pointer; accent-color:#10b981;" />
+          <span class="ctrl-label" style="cursor:pointer; color:var(--text); font-weight:600;">BZ 9 EMA Reclaim</span>
         </label>
       </div>
       <div class="ctrl-item" title="Do not attempt trades when Buy Signal forms inside active Sell Zone (max 2 retest attempts)">
@@ -1113,7 +1165,7 @@
 
       <div class="ctrl-item" title="Exit on CPR Resistance (R1, R3) and Support (S1, S3, PP) flips across Spot and Options (R2 and S2 strictly excluded per user specification)">
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-          <input type="checkbox" id="chkEnableCPRExits" checked style="cursor:pointer; accent-color:#a855f7;" />
+          <input type="checkbox" id="chkEnableCPRExits" style="cursor:pointer; accent-color:#a855f7;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">CPR S/R Exits (R1, R3, S1, S3, PP)</span>
         </label>
       </div>
@@ -1148,7 +1200,7 @@
 
       <div class="ctrl-item" title="Setup 9: Hammer Wick Continuation Entry — Enters when a buy candle forms lower wick > upper wick near RMI/CE/CPR lines, confirmed by the next candle closing higher">
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-          <input type="checkbox" id="chkHammerContinuation" checked style="cursor:pointer; accent-color:#10b981;" />
+          <input type="checkbox" id="chkHammerContinuation" style="cursor:pointer; accent-color:#10b981;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Hammer Continuation (Setup 9)</span>
         </label>
       </div>
@@ -1171,6 +1223,13 @@
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
           <input type="checkbox" id="chkCounterBreakoutExit" checked style="cursor:pointer; accent-color:#ec4899;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Counter-Breakout Exit</span>
+        </label>
+      </div>
+
+      <div class="ctrl-item" title="Failed Breakout 3-Chart Reversal Exit — From Bar 2 onward (overriding Incubation), exits early if price closes below entry candle low and 9 EMA while Spot and opposite option flip across their 9 EMAs.">
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="chkFailedBreakout3ChartExit" checked style="cursor:pointer; accent-color:#ec4899;" />
+          <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Failed Breakout Exit</span>
         </label>
       </div>
 
@@ -1211,7 +1270,7 @@
 
       <div class="ctrl-item" title="Support Bounce Exhaustion Filter — Blocks bounce entries that print severe shooting star upper wicks (>=12 pts > body) or vertical climax expansions (>65 pts across 2 bars).">
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-          <input type="checkbox" id="chkBounceExhaustionFilter" checked style="cursor:pointer; accent-color:#ec4899;" />
+          <input type="checkbox" id="chkBounceExhaustionFilter" style="cursor:pointer; accent-color:#ec4899;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Bounce Exhaustion Filter</span>
         </label>
       </div>
@@ -1253,7 +1312,7 @@
 
       <div class="ctrl-item" title="CE Line Wick Breakout (Setup 17) — When a Buy signal candle is skipped due to overhead wick rejection on the Chandelier Exit line, if price breaks and closes above the rejection high within 4 candles (12 mins), enters with Stop Loss = Invalidation - 2.50 pts.">
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-          <input type="checkbox" id="chkCELineWickBreakout" checked style="cursor:pointer; accent-color:#06b6d4;" />
+          <input type="checkbox" id="chkCELineWickBreakout" style="cursor:pointer; accent-color:#06b6d4;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">CE Line Wick Breakout (Setup 17)</span>
         </label>
       </div>
@@ -1283,6 +1342,13 @@
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
           <input type="checkbox" id="chkCPRSqueezeGuard" checked style="cursor:pointer; accent-color:#06b6d4;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">CPR Squeeze & VWAP Guard</span>
+        </label>
+      </div>
+
+      <div class="ctrl-item" title="⏳ Stagnation 2-Bar Negative Grace — When 10-Bar Stagnation fires while slightly negative and SL is intact, waits up to 2 extra bars (6 mins) before exiting.">
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="chkStagnationNegWait" checked style="cursor:pointer; accent-color:#10b981;" />
+          <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Stag Neg Wait (2b)</span>
         </label>
       </div>
     </div>
@@ -1425,7 +1491,7 @@
     <!-- DAILY PERFORMANCE BREAKDOWN CARDS -->
     <div class="sec-hd">
       <div class="sec-title">
-        <span>📅 Multi-Day Performance Breakdown (Oct 26 – Nov 23)</span>
+        <span>📅 Multi-Day Performance Breakdown (Oct 26 – Dec 7)</span>
         <span class="sec-badge">Dynamic Nifty Spot Selection</span>
       </div>
     </div>
@@ -1544,7 +1610,7 @@
       <div class="table-toolbar">
         <div class="filter-group">
           <span class="filter-label">Day:</span>
-          <button class="filter-btn active" data-filter="day" data-val="ALL">All Days (Oct 26 – Nov 13)</button>
+          <button class="filter-btn active" data-filter="day" data-val="ALL">All Days (Oct 26 – Dec 7)</button>
           <button class="filter-btn" data-filter="day" data-val="2026-10-26">Oct 26 (Mon)</button>
           <button class="filter-btn" data-filter="day" data-val="2026-10-27">Oct 27 (Tue)</button>
           <button class="filter-btn" data-filter="day" data-val="2026-10-28">Oct 28 (Wed)</button>
@@ -1568,6 +1634,21 @@
           <button class="filter-btn" data-filter="day" data-val="2026-11-25">Nov 25 (Wed)</button>
           <button class="filter-btn" data-filter="day" data-val="2026-11-26">Nov 26 (Thu)</button>
           <button class="filter-btn" data-filter="day" data-val="2026-11-27">Nov 27 (Fri)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-11-30">Nov 30 (Mon)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-01">Dec 1 (Tue)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-02">Dec 2 (Wed)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-03">Dec 3 (Thu)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-04">Dec 4 (Fri)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-07">Dec 7 (Mon)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-08">Dec 8 (Tue)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-09">Dec 9 (Wed)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-10">Dec 10 (Thu)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-11">Dec 11 (Fri)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-14">Dec 14 (Mon)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-15">Dec 15 (Tue)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-16">Dec 16 (Wed)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-17">Dec 17 (Thu)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-18">Dec 18 (Fri)</button>
         </div>
 
         <div class="filter-group">
@@ -1627,12 +1708,14 @@
               <th>Exit Time</th>
               <th>Exit Price</th>
               <th>Exit Reason</th>
-              <th>Gross Pts</th>
-              <th title="Did the option premium reach +25 points or more above entry at any point while running?">25 Pts Reached?</th>
-              <th title="Did the option premium reach +30 points or more above entry at any point while running?">30 Pts Reached?</th>
-              <th title="Did the option premium reach +50 points or more above entry at any point while running?">50 Pts Reached?</th>
-              <th>Net P&L (₹)</th>
+              <th class="th-sortable" data-sort="grossPoints" title="Click to sort by Gross Points">Gross Pts <span class="sort-ind">⇅</span></th>
+              <th class="th-sortable" data-sort="minPointsRun" title="Lowest points reached below/above entry while holding (MAE volatility gauge). Click to sort">Lowest Pts <span class="sort-ind">⇅</span></th>
+              <th class="th-sortable" data-sort="pts25" title="Did the option premium reach +25 points or more above entry at any point while running? Click to sort">25 Pts Reached? <span class="sort-ind">⇅</span></th>
+              <th class="th-sortable" data-sort="pts30" title="Did the option premium reach +30 points or more above entry at any point while running? Click to sort">30 Pts Reached? <span class="sort-ind">⇅</span></th>
+              <th class="th-sortable" data-sort="pts50" title="Did the option premium reach +50 points or more above entry at any point while running? Click to sort">50 Pts Reached? <span class="sort-ind">⇅</span></th>
+              <th class="th-sortable" data-sort="netPnL" title="Click to sort by Net P&L (₹)">Net P&L (₹) <span class="sort-ind">⇅</span></th>
               <th>Duration</th>
+              <th class="th-sortable" data-sort="captureDelaySec" title="Max time taken after bar close to capture all 3 charts & finish processing">Sync Time <span class="sort-ind">⇅</span></th>
               <th>Cumulative Net</th>
               <th>Reasoning / Skip Audit</th>
             </tr>
@@ -1671,6 +1754,49 @@
     let filterStatus = 'ALL';
     let filterReasoning = 'ALL';
     let searchQuery = '';
+    let sortCol = null;
+    let sortDir = 'desc';
+
+    function sortTradeRows(rows, col, dir) {
+      if (!col || !dir) return rows;
+      const mult = dir === 'asc' ? 1 : -1;
+      const getVal = (s) => {
+        if (col === 'grossPoints') return s.grossPoints ?? -Infinity;
+        if (col === 'minPointsRun') return s.minPointsRun ?? -Infinity;
+        if (col === 'netPnL') return s.netPnL ?? -Infinity;
+        if (col === 'pts25') return s.is25pointsReached ? 1 : 0;
+        if (col === 'pts30') return s.is30pointsReached ? 1 : 0;
+        if (col === 'pts50') return s.is50pointsReached ? 1 : 0;
+        if (col === 'captureDelaySec') return s.captureDelaySec ?? -Infinity;
+        return 0;
+      };
+      return [...rows].sort((a, b) => {
+        const aExec = a.status === 'EXECUTED' || a.status === 'LIVE';
+        const bExec = b.status === 'EXECUTED' || b.status === 'LIVE';
+        if (aExec !== bExec) return aExec ? -1 : 1;
+        if (!aExec && !bExec) return 0;
+        const va = getVal(a);
+        const vb = getVal(b);
+        if (va !== vb) return (va - vb) * mult;
+        if (col === 'pts25' || col === 'pts30' || col === 'pts50') {
+          return ((a.maxPointsRun ?? -Infinity) - (b.maxPointsRun ?? -Infinity)) * mult;
+        }
+        return 0;
+      });
+    }
+
+    function updateSortHeaderUI() {
+      document.querySelectorAll('.trade-table th.th-sortable').forEach(th => {
+        const ind = th.querySelector('.sort-ind');
+        if (th.dataset.sort === sortCol) {
+          th.classList.add('sort-active');
+          if (ind) ind.textContent = sortDir === 'asc' ? '↑' : '↓';
+        } else {
+          th.classList.remove('sort-active');
+          if (ind) ind.textContent = '⇅';
+        }
+      });
+    }
 
     // Formatting Helpers
     const fmtINR = (val) => {
@@ -1776,23 +1902,24 @@
         const maxZoneWidth = document.getElementById('inpMaxZoneWidth') ? document.getElementById('inpMaxZoneWidth').value : '20';
         const zoneRetracementPct = document.getElementById('inpZoneRetracementPct') ? (parseFloat(document.getElementById('inpZoneRetracementPct').value) / 100) : 0.50;
         const stagnationBars = document.getElementById('inpStagnationBars') ? document.getElementById('inpStagnationBars').value : '10';
-        const enableCPRExits = document.getElementById('chkEnableCPRExits') ? document.getElementById('chkEnableCPRExits').checked : true;
+        const enableCPRExits = document.getElementById('chkEnableCPRExits') ? document.getElementById('chkEnableCPRExits').checked : false;
         const enableHMVolExit = document.getElementById('chkEnableHMVolExit') ? document.getElementById('chkEnableHMVolExit').checked : true;
         const filterFalseRejections = document.getElementById('chkFilterFalseRejections') ? document.getElementById('chkFilterFalseRejections').checked : true;
         const enableStrictBull = document.getElementById('chkStrictBull') ? document.getElementById('chkStrictBull').checked : true;
         const enableStrictBear = document.getElementById('chkStrictBear') ? document.getElementById('chkStrictBear').checked : true;
-        const enableHammerContinuation = document.getElementById('chkHammerContinuation') ? document.getElementById('chkHammerContinuation').checked : true;
+        const enableHammerContinuation = document.getElementById('chkHammerContinuation') ? document.getElementById('chkHammerContinuation').checked : false;
         const enableCELineBounce = false; // Always disabled
         const enableCandleBTrendBreakout = document.getElementById('chkCandleBTrendBreakout') ? document.getElementById('chkCandleBTrendBreakout').checked : true;
-        const enableCELineWickBreakout = document.getElementById('chkCELineWickBreakout') ? document.getElementById('chkCELineWickBreakout').checked : true;
+        const enableCELineWickBreakout = document.getElementById('chkCELineWickBreakout') ? document.getElementById('chkCELineWickBreakout').checked : false;
         const enableNifty9EMAAlignment = document.getElementById('chkNifty9EMAAlignment') ? document.getElementById('chkNifty9EMAAlignment').checked : true;
         const enableCounterBreakoutExit = document.getElementById('chkCounterBreakoutExit') ? document.getElementById('chkCounterBreakoutExit').checked : true;
+        const enableFailedBreakout3ChartExit = document.getElementById('chkFailedBreakout3ChartExit') ? document.getElementById('chkFailedBreakout3ChartExit').checked : true;
         const enableCandleBRMIReclaim = document.getElementById('chkCandleBRMIReclaim') ? document.getElementById('chkCandleBRMIReclaim').checked : true;
         const enableRMISupportHold = document.getElementById('chkRMISupportHold') ? document.getElementById('chkRMISupportHold').checked : true;
         const enableCrossStrikeInflection = document.getElementById('chkCrossStrikeInflection') ? document.getElementById('chkCrossStrikeInflection').checked : true;
         const enableCPRResistanceFilter = document.getElementById('chkCPRResistanceFilter') ? document.getElementById('chkCPRResistanceFilter').checked : true;
         const enableSpotCPRConflictFilter = document.getElementById('chkSpotCPRConflictFilter') ? document.getElementById('chkSpotCPRConflictFilter').checked : true;
-        const enableBounceExhaustionFilter = document.getElementById('chkBounceExhaustionFilter') ? document.getElementById('chkBounceExhaustionFilter').checked : true;
+        const enableBounceExhaustionFilter = document.getElementById('chkBounceExhaustionFilter') ? document.getElementById('chkBounceExhaustionFilter').checked : false;
         const enableCPRReversalEntry = document.getElementById('chkCPRReversalEntry') ? document.getElementById('chkCPRReversalEntry').checked : true;
         const enableDualCeilingFilter = document.getElementById('chkDualCeilingFilter') ? document.getElementById('chkDualCeilingFilter').checked : true;
         const enablePivotRetracementQueue = document.getElementById('chkPivotRetracementQueue') ? document.getElementById('chkPivotRetracementQueue').checked : true;
@@ -1802,10 +1929,16 @@
         const enableDailyCircuitBreaker = document.getElementById('chkDailyCircuitBreaker') ? document.getElementById('chkDailyCircuitBreaker').checked : false;
         const enableCPRSqueezeGuard = document.getElementById('chkCPRSqueezeGuard') ? document.getElementById('chkCPRSqueezeGuard').checked : true;
         const enableUnifiedReclaim = document.getElementById('chkUnifiedReclaim') ? document.getElementById('chkUnifiedReclaim').checked : true;
+        const enableCERejection200EMABounce = document.getElementById('chkCERejection200EMABounce') ? document.getElementById('chkCERejection200EMABounce').checked : true;
+        const enableMilestoneTrailingSL = document.getElementById('chkMilestoneTrailingSL') ? document.getElementById('chkMilestoneTrailingSL').checked : false;
+        const enableHighRunnerFloor = document.getElementById('chkHighRunnerFloor') ? document.getElementById('chkHighRunnerFloor').checked : true;
+        const enableBuyZoneBounce = document.getElementById('chkBuyZoneBounce') ? document.getElementById('chkBuyZoneBounce').checked : true;
+        const enableBuyZone9EMAReclaim = document.getElementById('chkBuyZone9EMAReclaim') ? document.getElementById('chkBuyZone9EMAReclaim').checked : true;
         const enableCESpringboard = document.getElementById('chkCESpringboard') ? document.getElementById('chkCESpringboard').checked : true;
         const enableSpot200EMAGuard = document.getElementById('chkSpot200EMAGuard') ? document.getElementById('chkSpot200EMAGuard').checked : true;
+        const stagnationNegWaitBars = (document.getElementById('chkStagnationNegWait') && document.getElementById('chkStagnationNegWait').checked) ? 2 : 0;
 
-        const res = await fetch(`/api/waterfall/run?dateFilter=2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27&lotSize=${lotSize}&commission=${commission}&slippage=${slippage}&entryStartTime=${encodeURIComponent(entryStartTime)}&entryEndTime=${encodeURIComponent(entryEndTime)}&strikeMode=${strikeMode}&targetPts=${targetPts}&fixedTarget=${encodeURIComponent(fixedTarget)}&enableDeadCatBounceGuard=${enableDeadCatBounceGuard}&requireHMBullish=${requireHMBullish}&exitOnHMBearish=${exitOnHMBearish}&enableNearCETrail=${enableNearCETrail}&ceNearThreshold=${ceNearThreshold}&filterInsideSellZone=${filterInsideSellZone}&enableSellZoneBreakout=${enableSellZoneBreakout}&breakoutExpiryBars=${breakoutExpiryBars}&enableBreakoutSL=${enableBreakoutSL}&filterInsideBuyZone=${filterInsideBuyZone}&requireHMExitConfirmation=${requireHMExitConfirmation}&enableCERejectionExit=${enableCERejectionExit}&ceRejectionDist=${ceRejectionDist}&entrySignalMode=${encodeURIComponent(entrySignalMode)}&enableRMIBounceEntry=${enableRMIBounceEntry}&enableCEBounceEntry=${enableCEBounceEntry}&enableCEFloorSL=${enableCEFloorSL}&enableRMIFloorExit=${enableRMIFloorExit}&enableRMIRejectionExit=${enableRMIRejectionExit}&enableConfluenceMode=${enableConfluenceMode}&maxZoneWidth=${maxZoneWidth}&zoneRetracementPct=${zoneRetracementPct}&stagnationBars=${stagnationBars}&enableCPRExits=${enableCPRExits}&enableHMVolExit=${enableHMVolExit}&filterFalseRejections=${filterFalseRejections}&enableStrictBull=${enableStrictBull}&enableStrictBear=${enableStrictBear}&enableHammerContinuation=${enableHammerContinuation}&enableCELineBounce=false&enableCandleBTrendBreakout=${enableCandleBTrendBreakout}&maxCandleBTrendSLDist=20&enableCELineWickBreakout=${enableCELineWickBreakout}&maxCELineWickBreakoutSLDist=45&enableNifty9EMAAlignment=${enableNifty9EMAAlignment}&enableCounterBreakoutExit=${enableCounterBreakoutExit}&enableCandleBRMIReclaim=${enableCandleBRMIReclaim}&enableRMISupportHold=${enableRMISupportHold}&rmiSupportHoldThreshold=10&enableCrossStrikeInflection=${enableCrossStrikeInflection}&enableCPRResistanceFilter=${enableCPRResistanceFilter}&enableSpotCPRConflictFilter=${enableSpotCPRConflictFilter}&enableBounceExhaustionFilter=${enableBounceExhaustionFilter}&enableCPRReversalEntry=${enableCPRReversalEntry}&enableDualCeilingFilter=${enableDualCeilingFilter}&enablePivotRetracementQueue=${enablePivotRetracementQueue}&enableRMIReclaimEntry=${enableRMIReclaimEntry}&enableMacroRegimeInflection=${enableMacroRegimeInflection}&enableDailyCircuitBreaker=${enableDailyCircuitBreaker}&enableCPRSqueezeGuard=${enableCPRSqueezeGuard}&enableUnifiedReclaim=${enableUnifiedReclaim}&enableCESpringboard=${enableCESpringboard}&enableSpot200EMAGuard=${enableSpot200EMAGuard}&macroInflectionMaxRisk=20&macroInflectionRRFactor=4&maxCEBounceSLDist=15&sellZoneMinWick=4`);
+        const res = await fetch(`/api/waterfall/run?dateFilter=2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18&lotSize=${lotSize}&commission=${commission}&slippage=${slippage}&entryStartTime=${encodeURIComponent(entryStartTime)}&entryEndTime=${encodeURIComponent(entryEndTime)}&strikeMode=${strikeMode}&targetPts=${targetPts}&fixedTarget=${encodeURIComponent(fixedTarget)}&enableDeadCatBounceGuard=${enableDeadCatBounceGuard}&requireHMBullish=${requireHMBullish}&exitOnHMBearish=${exitOnHMBearish}&enableNearCETrail=${enableNearCETrail}&ceNearThreshold=${ceNearThreshold}&filterInsideSellZone=${filterInsideSellZone}&enableSellZoneBreakout=${enableSellZoneBreakout}&breakoutExpiryBars=${breakoutExpiryBars}&enableBreakoutSL=${enableBreakoutSL}&filterInsideBuyZone=${filterInsideBuyZone}&requireHMExitConfirmation=${requireHMExitConfirmation}&enableCERejectionExit=${enableCERejectionExit}&ceRejectionDist=${ceRejectionDist}&entrySignalMode=${encodeURIComponent(entrySignalMode)}&enableRMIBounceEntry=${enableRMIBounceEntry}&enableCEBounceEntry=${enableCEBounceEntry}&enableCEFloorSL=${enableCEFloorSL}&enableRMIFloorExit=${enableRMIFloorExit}&enableRMIRejectionExit=${enableRMIRejectionExit}&enableConfluenceMode=${enableConfluenceMode}&maxZoneWidth=${maxZoneWidth}&zoneRetracementPct=${zoneRetracementPct}&stagnationBars=${stagnationBars}&stagnationNegWaitBars=${stagnationNegWaitBars}&enableCPRExits=${enableCPRExits}&enableHMVolExit=${enableHMVolExit}&filterFalseRejections=${filterFalseRejections}&enableStrictBull=${enableStrictBull}&enableStrictBear=${enableStrictBear}&enableHammerContinuation=${enableHammerContinuation}&enableCELineBounce=false&enableCandleBTrendBreakout=${enableCandleBTrendBreakout}&maxCandleBTrendSLDist=20&enableCELineWickBreakout=${enableCELineWickBreakout}&maxCELineWickBreakoutSLDist=45&enableNifty9EMAAlignment=${enableNifty9EMAAlignment}&enableCounterBreakoutExit=${enableCounterBreakoutExit}&enableFailedBreakout3ChartExit=${enableFailedBreakout3ChartExit}&enableCandleBRMIReclaim=${enableCandleBRMIReclaim}&enableRMISupportHold=${enableRMISupportHold}&rmiSupportHoldThreshold=10&enableCrossStrikeInflection=${enableCrossStrikeInflection}&enableCPRResistanceFilter=${enableCPRResistanceFilter}&enableSpotCPRConflictFilter=${enableSpotCPRConflictFilter}&enableBounceExhaustionFilter=${enableBounceExhaustionFilter}&enableCPRReversalEntry=${enableCPRReversalEntry}&enableDualCeilingFilter=${enableDualCeilingFilter}&enablePivotRetracementQueue=${enablePivotRetracementQueue}&enableRMIReclaimEntry=${enableRMIReclaimEntry}&enableMacroRegimeInflection=${enableMacroRegimeInflection}&enableDailyCircuitBreaker=${enableDailyCircuitBreaker}&enableCPRSqueezeGuard=${enableCPRSqueezeGuard}&enableUnifiedReclaim=${enableUnifiedReclaim}&enableCERejection200EMABounce=${enableCERejection200EMABounce}&enableMilestoneTrailingSL=${enableMilestoneTrailingSL}&enableHighRunnerFloor=${enableHighRunnerFloor}&enableBuyZoneBounce=${enableBuyZoneBounce}&enableBuyZone9EMAReclaim=${enableBuyZone9EMAReclaim}&enableCESpringboard=${enableCESpringboard}&enableSpot200EMAGuard=${enableSpot200EMAGuard}&macroInflectionMaxRisk=20&macroInflectionRRFactor=4&maxCEBounceSLDist=15&sellZoneMinWick=4`);
         const data = await res.json();
 
         if (data.status !== 'ok') {
@@ -2269,9 +2402,32 @@
       document.getElementById('tradeLogCount').textContent = `${filtered.length} of ${signals.length} Signals (${execCount} Executed • ${skipCount} Skipped • 🎯 ${runners25Count} ≥+25pts • 🚀 ${runners30Count} ≥+30pts • 🏆 ${runners50Count} ≥+50pts)`;
 
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="18" class="empty-state">No signals match the active filters.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="20" class="empty-state">No signals match the active filters.</td></tr>`;
         return;
       }
+
+      const formatSyncTimeCell = (delaySec, timing) => {
+        if (delaySec === null || delaySec === undefined || !Number.isFinite(Number(delaySec))) {
+          const tip = timing?.source === 'csv-replay'
+            ? 'Historical CSV replay (no live webhook arrival latency)'
+            : 'Sync timing unavailable';
+          return `<td class="mono" style="color:var(--text-muted); text-align:center;" title="${tip}">—</td>`;
+        }
+        const sec = Number(delaySec);
+        const color = sec < 10 ? '#4ade80' : (sec < 25 ? '#fbbf24' : '#f87171');
+        const parts = [`Max sync after bar close: ${sec.toFixed(1)}s`];
+        if (timing?.legSpreadSec != null) parts.push(`Leg spread: ${timing.legSpreadSec}s`);
+        if (timing?.processMs != null) parts.push(`Engine eval: ${timing.processMs}ms`);
+        if (timing?.legDelaysSec) {
+          const legs = Object.entries(timing.legDelaysSec).map(([k, v]) => `${k}: ${v}s`).join(' | ');
+          if (legs) parts.push(legs);
+        }
+        if (timing?.timedOut) parts.push('25s fallback timer fired before all 3 legs arrived');
+        const tip = parts.join(' • ').replace(/"/g, '&quot;');
+        return `<td class="mono" style="color:${color}; font-weight:700; text-align:center;" title="${tip}">${sec.toFixed(1)}s${timing?.timedOut ? '⏱' : ''}</td>`;
+      };
+
+      filtered = sortTradeRows(filtered, sortCol, sortDir);
 
       filtered.forEach((s, idx) => {
         const isExecuted = (s.status === 'EXECUTED');
@@ -2324,6 +2480,9 @@
           <td class="${isExecuted ? (s.grossPoints >= 0 ? 'c-green' : 'c-red') : ''}">
             ${isExecuted && s.grossPoints !== null ? fmtPts(s.grossPoints) : '<span style="color:var(--text-muted);">—</span>'}
           </td>
+          <td class="${isExecuted && s.minPointsRun !== null && s.minPointsRun !== undefined ? (s.minPointsRun >= 0 ? 'c-green' : 'c-red') : ''}" title="${isExecuted && s.troughLow != null ? `Lowest Low: ₹${s.troughLow.toFixed(2)} (${fmtPts(s.minPointsRun)})` : ''}">
+            ${isExecuted && s.minPointsRun !== null && s.minPointsRun !== undefined ? fmtPts(s.minPointsRun) : '<span style="color:var(--text-muted);">—</span>'}
+          </td>
           <td style="text-align:center;">
             ${isExecuted
               ? (s.is25pointsReached
@@ -2369,6 +2528,7 @@
               : `<span style="font-size:11px; color:#fbbf24; font-family:var(--mono);">Filtered (₹0)</span>`}
           </td>
           <td>${isExecuted ? `${s.durationMinutes}m (${s.barsHeld}b)` : '—'}</td>
+          ${formatSyncTimeCell(s.captureDelaySec, s.captureTiming)}
           <td style="font-weight:700;" class="${isExecuted && s.cumulativeNet !== null ? (s.cumulativeNet >= 0 ? 'c-green' : 'c-red') : ''}">
             ${isExecuted && s.cumulativeNet !== null ? fmtINR(s.cumulativeNet) : '—'}
           </td>
@@ -2498,7 +2658,19 @@
                 ${s.is50pointsReached ? '✅ Yes' : '❌ No'} <span style="font-size:11px; font-weight:normal; color:var(--text-muted);">(Peak ₹${s.peakHigh ? s.peakHigh.toFixed(2) : '—'} [${s.maxPointsRun >= 0 ? '+' : ''}${s.maxPointsRun !== undefined ? s.maxPointsRun : 0} pts])</span>
               </div>
             </div>
+            <div class="reason-meta-item">
+              <div class="reason-meta-lbl">Lowest Point (MAE)</div>
+              <div class="reason-meta-val" style="color:${(s.minPointsRun || 0) >= 0 ? '#4ade80' : '#f87171'}; font-weight:700;">
+                ${s.minPointsRun !== undefined && s.minPointsRun !== null ? fmtPts(s.minPointsRun) : '—'} <span style="font-size:11px; font-weight:normal; color:var(--text-muted);">(Low ₹${s.troughLow ? s.troughLow.toFixed(2) : '—'})</span>
+              </div>
+            </div>
           ` : ''}
+          <div class="reason-meta-item">
+            <div class="reason-meta-lbl">Max Sync Time</div>
+            <div class="reason-meta-val mono" style="color:${s.captureDelaySec != null ? (s.captureDelaySec < 10 ? '#4ade80' : (s.captureDelaySec < 25 ? '#fbbf24' : '#f87171')) : 'var(--text-muted)'}; font-weight:700;">
+              ${s.captureDelaySec != null ? `${Number(s.captureDelaySec).toFixed(1)}s` : '—'}${s.captureTiming ? ` <span style="font-size:11px; font-weight:normal; color:var(--text-muted);">(Spread ${s.captureTiming.legSpreadSec ?? '—'}s · Eval ${s.captureTiming.processMs ?? '—'}ms)</span>` : ''}
+            </div>
+          </div>
         </div>
 
         <div class="reason-box">
@@ -2525,7 +2697,7 @@
     function exportToCSV() {
       if (!currentData) return;
       const list = (currentData.allSignals && currentData.allSignals.length) ? currentData.allSignals : (currentData.trades || []);
-      const headers = ['SignalNo', 'Status', 'Date', 'Side', 'Strike', 'IsNearCE', 'CEDistance', 'EntryDateTime', 'EntryPrice', 'ExitDateTime', 'ExitPrice', 'ExitReason_Or_SkipReason', 'GrossPoints', 'GrossPnL', 'Commission', 'NetPnL', 'BarsHeld', 'CumulativeNet', 'Reasoning'];
+      const headers = ['SignalNo', 'Status', 'Date', 'Side', 'Strike', 'IsNearCE', 'CEDistance', 'EntryDateTime', 'EntryPrice', 'ExitDateTime', 'ExitPrice', 'ExitReason_Or_SkipReason', 'GrossPoints', 'LowestPoints', 'GrossPnL', 'Commission', 'NetPnL', 'BarsHeld', 'SyncTimeSec', 'CumulativeNet', 'Reasoning'];
       const rows = list.map((t, idx) => [
         t.tradeNo || (idx + 1),
         t.status || 'EXECUTED',
@@ -2540,10 +2712,12 @@
         t.exitPrice !== null && t.exitPrice !== undefined ? t.exitPrice : '',
         `"${(t.exitReason || t.skipReason || '').replace(/"/g, '""')}"`,
         t.grossPoints !== null && t.grossPoints !== undefined ? t.grossPoints : '',
+        t.minPointsRun !== null && t.minPointsRun !== undefined ? t.minPointsRun : '',
         t.grossPnL !== null && t.grossPnL !== undefined ? t.grossPnL : '',
         t.commission || 0,
         t.netPnL !== null && t.netPnL !== undefined ? t.netPnL : '',
         t.barsHeld || 0,
+        t.captureDelaySec !== null && t.captureDelaySec !== undefined ? t.captureDelaySec : '',
         t.cumulativeNet !== null && t.cumulativeNet !== undefined ? t.cumulativeNet : '',
         `"${(t.reasoning || t.reasonShort || t.skipReason || '').replace(/"/g, '""')}"`
       ]);
@@ -2596,6 +2770,26 @@
           const list = (currentData.allSignals && currentData.allSignals.length) ? currentData.allSignals : currentData.trades;
           renderTradeTable(list);
         }
+      });
+
+      // Column Sorting Headers (desc -> asc -> reset)
+      document.querySelectorAll('.trade-table th.th-sortable').forEach(th => {
+        th.addEventListener('click', () => {
+          const col = th.dataset.sort;
+          if (sortCol !== col) {
+            sortCol = col;
+            sortDir = 'desc';
+          } else if (sortDir === 'desc') {
+            sortDir = 'asc';
+          } else {
+            sortCol = null;
+          }
+          updateSortHeaderUI();
+          if (currentData) {
+            const list = (currentData.allSignals && currentData.allSignals.length) ? currentData.allSignals : currentData.trades;
+            renderTradeTable(list);
+          }
+        });
       });
 
       // Reasoning Filter Dropdown
@@ -2737,12 +2931,12 @@
       const allFilterIds = [
         'chkEnableConfluence', 'chkEnableCPRExits', 'chkEnableHMVolExit', 'chkFilterFalseRejections',
         'chkStrictBull', 'chkStrictBear', 'chkHammerContinuation', 'chkCELineBounce', 'chkNifty9EMAAlignment',
-        'chkCounterBreakoutExit', 'chkCandleBRMIReclaim', 'chkRMISupportHold', 'chkCrossStrikeInflection',
+        'chkCounterBreakoutExit', 'chkFailedBreakout3ChartExit', 'chkCandleBRMIReclaim', 'chkRMISupportHold', 'chkCrossStrikeInflection',
         'chkCPRResistanceFilter', 'chkSpotCPRConflictFilter', 'chkBounceExhaustionFilter', 'chkCPRReversalEntry',
         'chkDualCeilingFilter', 'chkPivotRetracementQueue', 'chkRMIReclaimEntry', 'chkCandleBTrendBreakout',
-        'chkDeadCatBounceGuard', 'chkMacroRegimeInflection', 'chkDailyCircuitBreaker', 'chkCPRSqueezeGuard',
+        'chkDeadCatBounceGuard', 'chkMacroRegimeInflection', 'chkDailyCircuitBreaker', 'chkCPRSqueezeGuard', 'chkStagnationNegWait',
         'selStrikeMode', 'selEntrySignalMode', 'chkRequireHM', 'chkExitHMBearish',
-        'chkNearCETrail', 'chkFilterSellZone', 'chkSellZoneBreakout', 'chkBreakoutSL', 'chkUnifiedReclaim', 'chkCESpringboard', 'chkSpot200EMAGuard',
+        'chkNearCETrail', 'chkFilterSellZone', 'chkSellZoneBreakout', 'chkBreakoutSL', 'chkUnifiedReclaim', 'chkCERejection200EMABounce', 'chkMilestoneTrailingSL', 'chkHighRunnerFloor', 'chkBuyZoneBounce', 'chkBuyZone9EMAReclaim', 'chkCESpringboard', 'chkSpot200EMAGuard',
         'inpMaxZoneWidth', 'inpZoneRetracementPct', 'inpStagnationBars',
         'inpLotSize', 'inpCommission', 'inpSlippage', 'inpCEThreshold', 'inpBreakoutExpiry'
       ];

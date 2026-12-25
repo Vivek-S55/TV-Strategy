@@ -325,7 +325,8 @@
       </div>
       <div class="tile-indicators" style="font-size: 10px;">
         <span>Entry: <b id="wfEntryPrice">—</b></span>
-        <span>SL: <b id="wfStopLoss" style="color:#ef4444;">—</b></span>
+        <span>SL: <b id="wfStopLoss" style="color:#ef4444;">—</b><span id="wfSLModeBadge" style="font-size:9px; margin-left:3px;"></span></span>
+        <span id="wfTrailingFloorWrap" style="display:none;">Floor: <b id="wfTrailingFloor" style="color:#10b981;">—</b></span>
         <span>Bars: <b id="wfBarsHeld">0</b></span>
         <span>Setup: <b id="wfSetupName" style="color:#38bdf8;">—</b></span>
       </div>
@@ -337,6 +338,27 @@
         <button class="btn-manual-exit" id="btnActiveManualExit" style="display:none; font-size:10px; padding:2px 8px; margin-left:auto;" onclick="window.manualExitTrade()">🚪 Exit Now</button>
       </div>
     </div>
+  </div>
+
+  <!-- 0b. ARMED WATCH PRE-ALERT STRIP (Live 1-4 Bar Breakout / Pullback Heads-Up) -->
+  <div id="armedWatchStrip" style="display:none; margin-bottom:12px; padding:10px 14px; border-radius:10px; border:1px solid rgba(245, 158, 11, 0.55); background:linear-gradient(90deg, rgba(245,158,11,0.14) 0%, rgba(15,23,42,0.85) 100%); box-shadow:0 0 18px rgba(245,158,11,0.16);">
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:6px;">
+      <span style="font-size:12px; font-weight:800; color:#fbbf24; letter-spacing:0.04em;">⚡ ARMED WATCH PRE-ALERT — OPEN STRIKE IN KITE NOW</span>
+      <span id="armedWatchMeta" style="font-size:11px; color:var(--text-secondary);">Queued setups watching next candle close</span>
+    </div>
+    <div id="armedWatchItems" style="display:flex; gap:10px; flex-wrap:wrap;"></div>
+  </div>
+
+  <!-- DAILY PROFIT HURRAY MILESTONE BANNER (100 / 150 PTS) -->
+  <div id="dailyHurrayBanner" style="display:none; margin:0 20px 10px 20px; padding:11px 16px; border-radius:10px; border:1px solid rgba(250,204,21,0.55); background:linear-gradient(90deg, rgba(250,204,21,0.16) 0%, rgba(34,197,94,0.14) 100%); box-shadow: 0 4px 18px rgba(250,204,21,0.14); align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+    <div style="display:flex; align-items:center; gap:10px;">
+      <span id="dailyHurrayEmoji" style="font-size:22px;">🥳</span>
+      <div>
+        <div id="dailyHurrayTitle" style="font-size:13px; font-weight:800; color:#fde047; letter-spacing:0.03em;">HURRAY! DAILY PROFIT TARGET REACHED!</div>
+        <div id="dailyHurrayDetail" style="font-size:11px; color:var(--text);">Today's total profit crossed +100.00 pts!</div>
+      </div>
+    </div>
+    <button onclick="document.getElementById('dailyHurrayBanner').style.display='none'" style="background:rgba(15,23,42,0.5); border:1px solid rgba(250,204,21,0.35); color:#fde047; border-radius:6px; padding:4px 10px; font-size:11px; cursor:pointer;">Dismiss</button>
   </div>
 
   <!-- 1. ROW 1: NET PROFIT & RUNNER MILESTONE PROFITS (4 Boxes) -->
@@ -352,6 +374,11 @@
         <span>Gross: <strong id="valGrossPnL">₹0.00</strong></span>
         <span>•</span>
         <span>Brokerage: <strong id="valBrokerage">₹0.00</strong></span>
+      </div>
+      <div class="kpi-sub" id="dailyPtsHurrayRow" style="margin-top:4px; padding-top:4px; border-top:1px dashed rgba(148,163,184,0.2);">
+        <span>Day Pts: <strong id="valDayPts" style="color:var(--text);">0.00 pts</strong></span>
+        <span id="badgeDay100" style="padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; background:rgba(148,163,184,0.12); color:var(--text-muted);">100p ⏳</span>
+        <span id="badgeDay150" style="padding:1px 6px; border-radius:4px; font-size:10px; font-weight:700; background:rgba(148,163,184,0.12); color:var(--text-muted);">150p ⏳</span>
       </div>
     </div>
 
@@ -660,7 +687,7 @@
         </label>
         <label style="display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer;">
           <input type="checkbox" id="chkTgMilestones" checked style="accent-color:#38bdf8; cursor:pointer;" />
-          <span>Send Runner Milestones (+25, +30, +50 pts reached)</span>
+          <span>Send Runner & Daily Hurray Milestones (+25/+30/+50 & +100/+150 daily pts)</span>
         </label>
         <label style="display:flex; align-items:center; gap:8px; font-size:12px; cursor:pointer;">
           <input type="checkbox" id="chkTgSL" checked style="accent-color:#38bdf8; cursor:pointer;" />
@@ -689,6 +716,6 @@
 <!-- ═══════════════════════════════════════════════════ -->
 <div class="toast-container" id="toastContainer"></div>
 
-<script src="scripts/dashboard.js?v=2.5"></script>
+<script src="scripts/dashboard.js?v=2.6"></script>
 </body>
 </html>

@@ -1001,7 +1001,7 @@
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Milestone Trailing SL</span>
         </label>
       </div>
-      <div class="ctrl-item" title="100+ MFE High-Runner Protected Floor: Lock +90 / +110 / +130 pts active trailing floor once MFE reaches +100 / +125 / +150 pts">
+      <div class="ctrl-item" title="70+ MFE High-Runner Protected Floor: Lock +45 / +90 / +110 / +130 / +175 pts active trailing floor once MFE reaches +70 / +100 / +125 / +150 / +200 pts">
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
           <input type="checkbox" id="chkHighRunnerFloor" checked style="cursor:pointer; accent-color:#10b981;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text); font-weight:600;">100+ Runner Floor</span>
@@ -1228,7 +1228,7 @@
 
       <div class="ctrl-item" title="Failed Breakout 3-Chart Reversal Exit — From Bar 2 onward (overriding Incubation), exits early if price closes below entry candle low and 9 EMA while Spot and opposite option flip across their 9 EMAs.">
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
-          <input type="checkbox" id="chkFailedBreakout3ChartExit" checked style="cursor:pointer; accent-color:#ec4899;" />
+          <input type="checkbox" id="chkFailedBreakout3ChartExit" style="cursor:pointer; accent-color:#ec4899;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Failed Breakout Exit</span>
         </label>
       </div>
@@ -1251,6 +1251,13 @@
         <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
           <input type="checkbox" id="chkCrossStrikeInflection" checked style="cursor:pointer; accent-color:#f59e0b;" />
           <span class="ctrl-label" style="cursor:pointer; color:var(--text);">Cross-Strike Inflection (Setup 11)</span>
+        </label>
+      </div>
+
+      <div class="ctrl-item" title="Option CPR R1 Breakout Queue — When a Buy setup is skipped near Option CPR R1, watches up to 5 bars for Option close > R1 & > 9 EMA with 3-chart alignment, Spot past R1/S1 (+15 pts), and clean safety checks.">
+        <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
+          <input type="checkbox" id="chkCPRR1Breakout" checked style="cursor:pointer; accent-color:#38bdf8;" />
+          <span class="ctrl-label" style="cursor:pointer; color:var(--text);">CPR R1 Breakout Queue</span>
         </label>
       </div>
 
@@ -1649,6 +1656,10 @@
           <button class="filter-btn" data-filter="day" data-val="2026-12-16">Dec 16 (Wed)</button>
           <button class="filter-btn" data-filter="day" data-val="2026-12-17">Dec 17 (Thu)</button>
           <button class="filter-btn" data-filter="day" data-val="2026-12-18">Dec 18 (Fri)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-21">Dec 21 (Mon)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-22">Dec 22 (Tue)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-23">Dec 23 (Wed)</button>
+          <button class="filter-btn" data-filter="day" data-val="2026-12-24">Dec 24 (Thu)</button>
         </div>
 
         <div class="filter-group">
@@ -1913,11 +1924,12 @@
         const enableCELineWickBreakout = document.getElementById('chkCELineWickBreakout') ? document.getElementById('chkCELineWickBreakout').checked : false;
         const enableNifty9EMAAlignment = document.getElementById('chkNifty9EMAAlignment') ? document.getElementById('chkNifty9EMAAlignment').checked : true;
         const enableCounterBreakoutExit = document.getElementById('chkCounterBreakoutExit') ? document.getElementById('chkCounterBreakoutExit').checked : true;
-        const enableFailedBreakout3ChartExit = document.getElementById('chkFailedBreakout3ChartExit') ? document.getElementById('chkFailedBreakout3ChartExit').checked : true;
+        const enableFailedBreakout3ChartExit = document.getElementById('chkFailedBreakout3ChartExit') ? document.getElementById('chkFailedBreakout3ChartExit').checked : false;
         const enableCandleBRMIReclaim = document.getElementById('chkCandleBRMIReclaim') ? document.getElementById('chkCandleBRMIReclaim').checked : true;
         const enableRMISupportHold = document.getElementById('chkRMISupportHold') ? document.getElementById('chkRMISupportHold').checked : true;
         const enableCrossStrikeInflection = document.getElementById('chkCrossStrikeInflection') ? document.getElementById('chkCrossStrikeInflection').checked : true;
         const enableCPRResistanceFilter = document.getElementById('chkCPRResistanceFilter') ? document.getElementById('chkCPRResistanceFilter').checked : true;
+        const enableCPRR1Breakout = document.getElementById('chkCPRR1Breakout') ? document.getElementById('chkCPRR1Breakout').checked : true;
         const enableSpotCPRConflictFilter = document.getElementById('chkSpotCPRConflictFilter') ? document.getElementById('chkSpotCPRConflictFilter').checked : true;
         const enableBounceExhaustionFilter = document.getElementById('chkBounceExhaustionFilter') ? document.getElementById('chkBounceExhaustionFilter').checked : false;
         const enableCPRReversalEntry = document.getElementById('chkCPRReversalEntry') ? document.getElementById('chkCPRReversalEntry').checked : true;
@@ -1938,7 +1950,7 @@
         const enableSpot200EMAGuard = document.getElementById('chkSpot200EMAGuard') ? document.getElementById('chkSpot200EMAGuard').checked : true;
         const stagnationNegWaitBars = (document.getElementById('chkStagnationNegWait') && document.getElementById('chkStagnationNegWait').checked) ? 2 : 0;
 
-        const res = await fetch(`/api/waterfall/run?dateFilter=2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18&lotSize=${lotSize}&commission=${commission}&slippage=${slippage}&entryStartTime=${encodeURIComponent(entryStartTime)}&entryEndTime=${encodeURIComponent(entryEndTime)}&strikeMode=${strikeMode}&targetPts=${targetPts}&fixedTarget=${encodeURIComponent(fixedTarget)}&enableDeadCatBounceGuard=${enableDeadCatBounceGuard}&requireHMBullish=${requireHMBullish}&exitOnHMBearish=${exitOnHMBearish}&enableNearCETrail=${enableNearCETrail}&ceNearThreshold=${ceNearThreshold}&filterInsideSellZone=${filterInsideSellZone}&enableSellZoneBreakout=${enableSellZoneBreakout}&breakoutExpiryBars=${breakoutExpiryBars}&enableBreakoutSL=${enableBreakoutSL}&filterInsideBuyZone=${filterInsideBuyZone}&requireHMExitConfirmation=${requireHMExitConfirmation}&enableCERejectionExit=${enableCERejectionExit}&ceRejectionDist=${ceRejectionDist}&entrySignalMode=${encodeURIComponent(entrySignalMode)}&enableRMIBounceEntry=${enableRMIBounceEntry}&enableCEBounceEntry=${enableCEBounceEntry}&enableCEFloorSL=${enableCEFloorSL}&enableRMIFloorExit=${enableRMIFloorExit}&enableRMIRejectionExit=${enableRMIRejectionExit}&enableConfluenceMode=${enableConfluenceMode}&maxZoneWidth=${maxZoneWidth}&zoneRetracementPct=${zoneRetracementPct}&stagnationBars=${stagnationBars}&stagnationNegWaitBars=${stagnationNegWaitBars}&enableCPRExits=${enableCPRExits}&enableHMVolExit=${enableHMVolExit}&filterFalseRejections=${filterFalseRejections}&enableStrictBull=${enableStrictBull}&enableStrictBear=${enableStrictBear}&enableHammerContinuation=${enableHammerContinuation}&enableCELineBounce=false&enableCandleBTrendBreakout=${enableCandleBTrendBreakout}&maxCandleBTrendSLDist=20&enableCELineWickBreakout=${enableCELineWickBreakout}&maxCELineWickBreakoutSLDist=45&enableNifty9EMAAlignment=${enableNifty9EMAAlignment}&enableCounterBreakoutExit=${enableCounterBreakoutExit}&enableFailedBreakout3ChartExit=${enableFailedBreakout3ChartExit}&enableCandleBRMIReclaim=${enableCandleBRMIReclaim}&enableRMISupportHold=${enableRMISupportHold}&rmiSupportHoldThreshold=10&enableCrossStrikeInflection=${enableCrossStrikeInflection}&enableCPRResistanceFilter=${enableCPRResistanceFilter}&enableSpotCPRConflictFilter=${enableSpotCPRConflictFilter}&enableBounceExhaustionFilter=${enableBounceExhaustionFilter}&enableCPRReversalEntry=${enableCPRReversalEntry}&enableDualCeilingFilter=${enableDualCeilingFilter}&enablePivotRetracementQueue=${enablePivotRetracementQueue}&enableRMIReclaimEntry=${enableRMIReclaimEntry}&enableMacroRegimeInflection=${enableMacroRegimeInflection}&enableDailyCircuitBreaker=${enableDailyCircuitBreaker}&enableCPRSqueezeGuard=${enableCPRSqueezeGuard}&enableUnifiedReclaim=${enableUnifiedReclaim}&enableCERejection200EMABounce=${enableCERejection200EMABounce}&enableMilestoneTrailingSL=${enableMilestoneTrailingSL}&enableHighRunnerFloor=${enableHighRunnerFloor}&enableBuyZoneBounce=${enableBuyZoneBounce}&enableBuyZone9EMAReclaim=${enableBuyZone9EMAReclaim}&enableCESpringboard=${enableCESpringboard}&enableSpot200EMAGuard=${enableSpot200EMAGuard}&macroInflectionMaxRisk=20&macroInflectionRRFactor=4&maxCEBounceSLDist=15&sellZoneMinWick=4`);
+        const res = await fetch(`/api/waterfall/run?dateFilter=2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18,2026-12-21,2026-12-22,2026-12-23,2026-12-24&lotSize=${lotSize}&commission=${commission}&slippage=${slippage}&entryStartTime=${encodeURIComponent(entryStartTime)}&entryEndTime=${encodeURIComponent(entryEndTime)}&strikeMode=${strikeMode}&targetPts=${targetPts}&fixedTarget=${encodeURIComponent(fixedTarget)}&enableDeadCatBounceGuard=${enableDeadCatBounceGuard}&requireHMBullish=${requireHMBullish}&exitOnHMBearish=${exitOnHMBearish}&enableNearCETrail=${enableNearCETrail}&ceNearThreshold=${ceNearThreshold}&filterInsideSellZone=${filterInsideSellZone}&enableSellZoneBreakout=${enableSellZoneBreakout}&breakoutExpiryBars=${breakoutExpiryBars}&enableBreakoutSL=${enableBreakoutSL}&filterInsideBuyZone=${filterInsideBuyZone}&requireHMExitConfirmation=${requireHMExitConfirmation}&enableCERejectionExit=${enableCERejectionExit}&ceRejectionDist=${ceRejectionDist}&entrySignalMode=${encodeURIComponent(entrySignalMode)}&enableRMIBounceEntry=${enableRMIBounceEntry}&enableCEBounceEntry=${enableCEBounceEntry}&enableCEFloorSL=${enableCEFloorSL}&enableRMIFloorExit=${enableRMIFloorExit}&enableRMIRejectionExit=${enableRMIRejectionExit}&enableConfluenceMode=${enableConfluenceMode}&maxZoneWidth=${maxZoneWidth}&zoneRetracementPct=${zoneRetracementPct}&stagnationBars=${stagnationBars}&stagnationNegWaitBars=${stagnationNegWaitBars}&enableCPRExits=${enableCPRExits}&enableHMVolExit=${enableHMVolExit}&filterFalseRejections=${filterFalseRejections}&enableStrictBull=${enableStrictBull}&enableStrictBear=${enableStrictBear}&enableHammerContinuation=${enableHammerContinuation}&enableCELineBounce=false&enableCandleBTrendBreakout=${enableCandleBTrendBreakout}&maxCandleBTrendSLDist=20&enableCELineWickBreakout=${enableCELineWickBreakout}&maxCELineWickBreakoutSLDist=45&enableNifty9EMAAlignment=${enableNifty9EMAAlignment}&enableCounterBreakoutExit=${enableCounterBreakoutExit}&enableFailedBreakout3ChartExit=${enableFailedBreakout3ChartExit}&enableCandleBRMIReclaim=${enableCandleBRMIReclaim}&enableRMISupportHold=${enableRMISupportHold}&rmiSupportHoldThreshold=10&enableCrossStrikeInflection=${enableCrossStrikeInflection}&enableCPRResistanceFilter=${enableCPRResistanceFilter}&enableCPRR1Breakout=${enableCPRR1Breakout}&enableSpotCPRConflictFilter=${enableSpotCPRConflictFilter}&enableBounceExhaustionFilter=${enableBounceExhaustionFilter}&enableCPRReversalEntry=${enableCPRReversalEntry}&enableDualCeilingFilter=${enableDualCeilingFilter}&enablePivotRetracementQueue=${enablePivotRetracementQueue}&enableRMIReclaimEntry=${enableRMIReclaimEntry}&enableMacroRegimeInflection=${enableMacroRegimeInflection}&enableDailyCircuitBreaker=${enableDailyCircuitBreaker}&enableCPRSqueezeGuard=${enableCPRSqueezeGuard}&enableUnifiedReclaim=${enableUnifiedReclaim}&enableCERejection200EMABounce=${enableCERejection200EMABounce}&enableMilestoneTrailingSL=${enableMilestoneTrailingSL}&enableHighRunnerFloor=${enableHighRunnerFloor}&enableBuyZoneBounce=${enableBuyZoneBounce}&enableBuyZone9EMAReclaim=${enableBuyZone9EMAReclaim}&enableCESpringboard=${enableCESpringboard}&enableSpot200EMAGuard=${enableSpot200EMAGuard}&macroInflectionMaxRisk=20&macroInflectionRRFactor=4&maxCEBounceSLDist=15&sellZoneMinWick=4`);
         const data = await res.json();
 
         if (data.status !== 'ok') {
@@ -2932,7 +2944,7 @@
         'chkEnableConfluence', 'chkEnableCPRExits', 'chkEnableHMVolExit', 'chkFilterFalseRejections',
         'chkStrictBull', 'chkStrictBear', 'chkHammerContinuation', 'chkCELineBounce', 'chkNifty9EMAAlignment',
         'chkCounterBreakoutExit', 'chkFailedBreakout3ChartExit', 'chkCandleBRMIReclaim', 'chkRMISupportHold', 'chkCrossStrikeInflection',
-        'chkCPRResistanceFilter', 'chkSpotCPRConflictFilter', 'chkBounceExhaustionFilter', 'chkCPRReversalEntry',
+        'chkCPRResistanceFilter', 'chkCPRR1Breakout', 'chkSpotCPRConflictFilter', 'chkBounceExhaustionFilter', 'chkCPRReversalEntry',
         'chkDualCeilingFilter', 'chkPivotRetracementQueue', 'chkRMIReclaimEntry', 'chkCandleBTrendBreakout',
         'chkDeadCatBounceGuard', 'chkMacroRegimeInflection', 'chkDailyCircuitBreaker', 'chkCPRSqueezeGuard', 'chkStagnationNegWait',
         'selStrikeMode', 'selEntrySignalMode', 'chkRequireHM', 'chkExitHMBearish',

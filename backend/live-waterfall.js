@@ -41,41 +41,7 @@ class LiveWaterfallEngine {
       try {
         const raw = fs.readFileSync(filePath, 'utf8');
         const diskData = JSON.parse(raw);
-        if (diskData && diskData.dayKey) {
-          this.session.dayKey = diskData.dayKey;
-          if (diskData.dayLabel) this.session.dayLabel = diskData.dayLabel;
-          this.session.syncedBars = Array.isArray(diskData.syncedBars) ? diskData.syncedBars : [];
-          this.session.state.executedTrades = Array.isArray(diskData.executedTrades) ? diskData.executedTrades : [];
-          this.session.state.skippedTrades = Array.isArray(diskData.skippedTrades) ? diskData.skippedTrades : [];
-          this.session.state.activeTrade = diskData.activeTrade || null;
-          if (diskData.cockpit) {
-            this.session.cockpit = diskData.cockpit;
-          }
-          if (this.session.syncedBars.length > 0) {
-            this.session.syncedBars.forEach(b => {
-              if (b.time && !this.session.times.includes(b.time)) {
-                this.session.times.push(b.time);
-              }
-              if (b.spot) {
-                this.session.niftyMap.set(b.time, b.spot);
-                this.session.niftyHistory.push(b.spot);
-                this.session.lastSpotPrice = b.spot.close;
-              }
-              if (b.ce) {
-                this.session.ceMap.set(b.time, b.ce);
-                this.session.ceHistory.push(b.ce);
-                this.session.lastCEPrice = b.ce.close;
-                this.session.currentCEFile = b.ce.symbol;
-              }
-              if (b.pe) {
-                this.session.peMap.set(b.time, b.pe);
-                this.session.peHistory.push(b.pe);
-                this.session.lastPEPrice = b.pe.close;
-                this.session.currentPEFile = b.pe.symbol;
-              }
-            });
-            this.session.times.sort();
-          }
+        if (this.hydrateFromSnapshot(diskData)) {
           console.log(`📂 Hydrated active session from disk (${filePath}): ${this.session.syncedBars.length} synced bars, ${this.session.state.executedTrades.length} trades, ${this.session.state.skippedTrades.length} skips.`);
           return true;
         }
@@ -84,6 +50,91 @@ class LiveWaterfallEngine {
       }
     }
     return false;
+  }
+
+  /**
+   * Hydrates in-memory session & rules-engine state from a serialized snapshot object
+   * (used both on boot from disk and when restoring mid-day state across restarts).
+   */
+  hydrateFromSnapshot(diskData) {
+    if (!diskData || !diskData.dayKey) return false;
+    this.resetSession(false);
+    this.session.dayKey = diskData.dayKey;
+    if (diskData.dayLabel) this.session.dayLabel = diskData.dayLabel;
+    if (diskData.currentCEFile) this.session.currentCEFile = diskData.currentCEFile;
+    if (diskData.currentPEFile) this.session.currentPEFile = diskData.currentPEFile;
+    if (diskData.lastSpotPrice !== undefined) this.session.lastSpotPrice = diskData.lastSpotPrice;
+    if (diskData.lastCEPrice !== undefined) this.session.lastCEPrice = diskData.lastCEPrice;
+    if (diskData.lastPEPrice !== undefined) this.session.lastPEPrice = diskData.lastPEPrice;
+
+    this.session.syncedBars = Array.isArray(diskData.syncedBars) ? diskData.syncedBars : [];
+    this.session.state.executedTrades = Array.isArray(diskData.executedTrades) ? diskData.executedTrades : [];
+    this.session.state.skippedTrades = Array.isArray(diskData.skippedTrades) ? diskData.skippedTrades : [];
+    this.session.state.activeTrade = diskData.activeTrade || null;
+
+    const p = diskData.pending || {};
+    this.session.state.pendingRetracement = p.retracement || null;
+    this.session.state.pendingHammerBreak = p.hammer || null;
+    this.session.state.pendingCEBounce = p.ceBounce || null;
+    this.session.state.pendingCPRReversal = p.cprReversal || null;
+    this.session.state.pendingCPRR1Breakout = p.cprR1Breakout || null;
+    this.session.state.pendingRMIReclaim = p.rmiReclaim || null;
+    this.session.state.pendingRMIBounce = p.rmiBounce || null;
+    this.session.state.pendingCandleBAlignment = p.candleBAlignment || null;
+    this.session.state.pendingSellZoneBreakout = p.sellZoneBreakout || null;
+    this.session.state.pendingCELineBreakout = p.ceLineBreakout || null;
+
+    const ss = diskData.strategyState || {};
+    const z = diskData.zones || {};
+    this.session.state.buyZones = ss.buyZones || z.buyZones || { CE: null, PE: null };
+    this.session.state.sellZones = ss.sellZones || z.sellZones || { CE: null, PE: null };
+    this.session.state.justExitedReason = ss.justExitedReason ?? null;
+    this.session.state.justExitedSide = ss.justExitedSide ?? null;
+    this.session.state.justExitedNetPnL = ss.justExitedNetPnL ?? null;
+    this.session.state.dailyConsecutiveLosses = ss.dailyConsecutiveLosses ?? 0;
+    this.session.state.dailyLosses = ss.dailyLosses ?? 0;
+    this.session.state.dayHigh = ss.dayHigh ?? null;
+    this.session.state.dayLow = ss.dayLow ?? null;
+    this.session.state.lastCETouchIndex = ss.lastCETouchIndex || { CE: -999, PE: -999 };
+    this.session.state.last200EMAReject = ss.last200EMAReject || null;
+    this.session._alertedWatchKeys = new Set(Array.isArray(diskData.alertedWatchKeys) ? diskData.alertedWatchKeys : []);
+    this.session.dailyProfitMilestones = diskData.dailyProfitMilestones || {
+      pts100: { reached: false, emitted: false, time: null, points: null, closedPoints: null, openPoints: null, netPnL: null },
+      pts150: { reached: false, emitted: false, time: null, points: null, closedPoints: null, openPoints: null, netPnL: null }
+    };
+
+    if (diskData.cockpit) {
+      this.session.cockpit = diskData.cockpit;
+    }
+    if (this.session.syncedBars.length > 0) {
+      this.session.syncedBars.forEach(b => {
+        if (b.time && !this.session.times.includes(b.time)) {
+          this.session.times.push(b.time);
+        }
+        if (b.spot) {
+          const spotBar = b.spot.timeOnly ? b.spot : { ...b.spot, timeOnly: b.time };
+          this.session.niftyMap.set(b.time, spotBar);
+          this.session.niftyHistory.push(spotBar);
+          this.session.lastSpotPrice = spotBar.close;
+        }
+        if (b.ce) {
+          const ceBar = b.ce.timeOnly ? b.ce : { ...b.ce, timeOnly: b.time };
+          this.session.ceMap.set(b.time, ceBar);
+          this.session.ceHistory.push(ceBar);
+          this.session.lastCEPrice = ceBar.close;
+          if (ceBar.symbol) this.session.currentCEFile = ceBar.symbol;
+        }
+        if (b.pe) {
+          const peBar = b.pe.timeOnly ? b.pe : { ...b.pe, timeOnly: b.time };
+          this.session.peMap.set(b.time, peBar);
+          this.session.peHistory.push(peBar);
+          this.session.lastPEPrice = peBar.close;
+          if (peBar.symbol) this.session.currentPEFile = peBar.symbol;
+        }
+      });
+      this.session.times.sort();
+    }
+    return true;
   }
 
   setBroadcaster(fn) {
@@ -144,9 +195,10 @@ class LiveWaterfallEngine {
     ];
 
     for (const m of milestones) {
-      if (ptsRun >= m.target && (!activeTrade.milestones[m.key] || !activeTrade.milestones[m.key].reached)) {
+      if (ptsRun >= m.target && !activeTrade.milestones[m.key]?.emitted) {
         activeTrade.milestones[m.key] = {
           reached: true,
+          emitted: true,
           time: timeOnly,
           price: effectiveHigh,
           points: ptsRun
@@ -183,6 +235,79 @@ class LiveWaterfallEngine {
     }
   }
 
+  /**
+   * Checks overall profit for the day in points (closed grossPoints + live open unrealized points)
+   * and triggers one-time celebratory Hurray alerts at +100 and +150 points in Live UI & Telegram.
+   */
+  checkAndEmitDailyMilestones(timeOnly, activeLtp = null) {
+    if (!this.session || !this.session.state) return;
+    this.session.dailyProfitMilestones = this.session.dailyProfitMilestones || {
+      pts100: { reached: false, emitted: false, time: null, points: null, closedPoints: null, openPoints: null, netPnL: null },
+      pts150: { reached: false, emitted: false, time: null, points: null, closedPoints: null, openPoints: null, netPnL: null }
+    };
+
+    const executed = this.session.state.executedTrades || [];
+    const closedPoints = Math.round(executed.reduce((acc, t) => acc + (t.grossPoints || 0), 0) * 100) / 100;
+    const closedNetPnL = Math.round(executed.reduce((acc, t) => acc + (t.netPnL || 0), 0) * 100) / 100;
+
+    let openPoints = 0;
+    let openNetPnL = 0;
+    const active = this.session.state.activeTrade;
+    if (active) {
+      const fallbackPrice = active.lastPrice ?? (active.side === 'CE' ? this.session.lastCEPrice : this.session.lastPEPrice) ?? active.entryPrice;
+      const curLtp = activeLtp != null ? activeLtp : fallbackPrice;
+      const lotSize = active.lotSize || this.options.lotSize || 75;
+      const comm = (this.options.commission || 20) * 2;
+      openPoints = Math.round((curLtp - active.entryPrice) * 100) / 100;
+      openNetPnL = Math.round(((openPoints * lotSize) - comm) * 100) / 100;
+    }
+
+    const totalPoints = Math.round((closedPoints + openPoints) * 100) / 100;
+    const totalNetPnL = Math.round((closedNetPnL + openNetPnL) * 100) / 100;
+    const timeStr = timeOnly || this.session.cockpit?.lastSyncTime || new Date().toLocaleTimeString('en-US', { hour12: false, timeZone: 'Asia/Kolkata' }).substring(0, 5);
+
+    const targets = [
+      { key: 'pts100', target: 100.0, label: '+100 Points' },
+      { key: 'pts150', target: 150.0, label: '+150 Points' }
+    ];
+
+    for (const m of targets) {
+      if (totalPoints >= m.target && !this.session.dailyProfitMilestones[m.key]?.emitted) {
+        this.session.dailyProfitMilestones[m.key] = {
+          reached: true,
+          emitted: true,
+          time: timeStr,
+          points: totalPoints,
+          closedPoints,
+          openPoints,
+          netPnL: totalNetPnL,
+          activeStrike: active ? active.strike : null,
+          activeSide: active ? active.side : null
+        };
+
+        console.log(`\n🥳🎊 [HURRAY! DAILY ${m.target} PTS REACHED] Overall day profit hit +${totalPoints.toFixed(2)} pts (Closed: ${closedPoints >= 0 ? '+' : ''}${closedPoints.toFixed(2)}, Open: ${openPoints >= 0 ? '+' : ''}${openPoints.toFixed(2)}) @ ${timeStr} IST`);
+
+        const payload = {
+          milestone: m.target,
+          label: m.label,
+          totalPoints,
+          closedPoints,
+          openPoints,
+          netPnL: totalNetPnL,
+          tradeCount: executed.length,
+          activeStrike: active ? active.strike : null,
+          activeSide: active ? active.side : null,
+          time: timeStr,
+          dayLabel: this.session.dayLabel,
+          dailyProfitMilestones: this.session.dailyProfitMilestones
+        };
+
+        this.emit('WATERFALL_DAILY_MILESTONE', payload);
+        telegramNotifier.sendDailyProfitMilestone(payload).catch(e => console.warn('Telegram daily milestone err:', e.message));
+      }
+    }
+  }
+
   resetSession(saveToDisk = true) {
     const today = new Date();
     const dayKey = today.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }); // YYYY-MM-DD
@@ -212,20 +337,37 @@ class LiveWaterfallEngine {
         ce: null,
         pe: null,
       },
+      _alertedWatchKeys: new Set(),
+      dailyProfitMilestones: {
+        pts100: { reached: false, emitted: false, time: null, points: null, closedPoints: null, openPoints: null, netPnL: null },
+        pts150: { reached: false, emitted: false, time: null, points: null, closedPoints: null, openPoints: null, netPnL: null }
+      },
       // Strategy State (consumed by confluence-rules.js)
       state: {
         executedTrades: [],
         skippedTrades: [],
         activeTrade: null,
+        buyZones: { CE: null, PE: null },
+        sellZones: { CE: null, PE: null },
         pendingRetracement: null,
         pendingRMIBounce: null,
         pendingHammerBreak: null,
         pendingCEBounce: null,
         pendingCPRReversal: null,
+        pendingCPRR1Breakout: null,
         pendingRMIReclaim: null,
         pendingCandleBAlignment: null,
+        pendingSellZoneBreakout: null,
+        pendingCELineBreakout: null,
         justExitedReason: null,
         justExitedSide: null,
+        justExitedNetPnL: null,
+        dailyConsecutiveLosses: 0,
+        dailyLosses: 0,
+        dayHigh: null,
+        dayLow: null,
+        lastCETouchIndex: { CE: -999, PE: -999 },
+        last200EMAReject: null,
       }
     };
 
@@ -375,6 +517,7 @@ class LiveWaterfallEngine {
     const active = this.session.state.activeTrade;
     if (active && (chartRole === active.side || (active.file && bar.symbol && bar.symbol.includes(active.side)))) {
       this.checkAndEmitMilestones(active, bar.close, bar.high || bar.close, timeOnly);
+      this.checkAndEmitDailyMilestones(timeOnly, bar.close);
     }
 
     // Add to sync buffer for this 3-min candle and track capture timings
@@ -542,10 +685,14 @@ class LiveWaterfallEngine {
         hammer: this.session.state.pendingHammerBreak,
         ceBounce: this.session.state.pendingCEBounce,
         cprReversal: this.session.state.pendingCPRReversal,
+        cprR1Breakout: this.session.state.pendingCPRR1Breakout,
         rmiReclaim: this.session.state.pendingRMIReclaim,
         rmiBounce: this.session.state.pendingRMIBounce,
         candleBAlignment: this.session.state.pendingCandleBAlignment,
+        sellZoneBreakout: this.session.state.pendingSellZoneBreakout,
+        ceLineBreakout: this.session.state.pendingCELineBreakout,
       },
+      armedWatches: this.extractArmedWatches(this.session.state),
       allSignals: this.getFullState().allSignals,
       syncedBars: this.session.syncedBars,
       summary: this.getLiveSummary()
@@ -604,6 +751,8 @@ class LiveWaterfallEngine {
     const priorActiveTrade = this.session.state.activeTrade ? { ...this.session.state.activeTrade } : null;
     const priorExecutedCount = this.session.state.executedTrades.length;
     const priorSkippedCount = this.session.state.skippedTrades.length;
+    if (!this.session._alertedWatchKeys) this.session._alertedWatchKeys = new Set();
+    const priorWatchKeys = new Set(this.extractArmedWatches(this.session.state, i, timeOnly).map(w => w.watchKey));
 
     // Auto-derive missing indicators (e.g. if TradingView alert only sent OHLC)
     this.deriveMissingIndicators(barNifty, prevNifty);
@@ -650,6 +799,9 @@ class LiveWaterfallEngine {
     const newActiveTrade = this.session.state.activeTrade;
     const newExecutedCount = this.session.state.executedTrades.length;
     const newSkippedCount = this.session.state.skippedTrades.length;
+    const armedWatches = this.extractArmedWatches(this.session.state, i, timeOnly);
+    const newlyArmedWatches = armedWatches.filter(w => !priorWatchKeys.has(w.watchKey) && !this.session._alertedWatchKeys.has(w.watchKey));
+    for (const w of newlyArmedWatches) this.session._alertedWatchKeys.add(w.watchKey);
 
     if (!priorActiveTrade && newActiveTrade && timing) {
       newActiveTrade.captureDelaySec = captureDelaySec;
@@ -691,10 +843,35 @@ class LiveWaterfallEngine {
     }
     // 2. Trade Entered
     else if (!priorActiveTrade && newActiveTrade) {
+      const cushionBars = this.options.alignmentCushionBars || 6;
+      const slBuf = this.options.slBuffer !== undefined ? this.options.slBuffer : 2.50;
+      const effSL = newActiveTrade.stopLoss != null
+        ? (newActiveTrade.invalidationLevel ? newActiveTrade.stopLoss : Math.round((newActiveTrade.stopLoss - slBuf) * 20) / 20)
+        : null;
+      newActiveTrade.day = newActiveTrade.day || this.session.dayKey;
+      newActiveTrade.dayLabel = newActiveTrade.dayLabel || this.session.dayLabel;
+      newActiveTrade.initialStopLoss = newActiveTrade.stopLoss;
+      newActiveTrade.effectiveStopLoss = effSL;
+      newActiveTrade.lastPrice = newActiveTrade.entryPrice;
+      newActiveTrade.incubationCushionBars = newActiveTrade.is3ChartAligned ? cushionBars : 0;
+      newActiveTrade.incubationSLAlertSent = !newActiveTrade.is3ChartAligned;
+      newActiveTrade.slHistory = [{
+        time: timeOnly,
+        type: 'INITIAL',
+        oldSL: null,
+        newSL: effSL ?? newActiveTrade.stopLoss,
+        price: newActiveTrade.entryPrice,
+        note: newActiveTrade.is3ChartAligned
+          ? `18m Incubation Cushion (${cushionBars} bars) — Hard SL ₹${(effSL ?? newActiveTrade.stopLoss ?? 0).toFixed(2)} after +18m`
+          : 'Initial Hard SL (Active Immediately)'
+      }];
       executedTrade = newActiveTrade;
       barStatus = 'EXECUTED';
-      barDecision = `✓ Entered ${newActiveTrade.side} ${newActiveTrade.strike} @ ₹${newActiveTrade.entryPrice.toFixed(2)} | SL: ₹${(newActiveTrade.stopLoss || 0).toFixed(2)} | Setup: ${newActiveTrade.reasonShort || newActiveTrade.setupName}`;
-      console.log(`\n🎯 [TRADE ENTRY] ${newActiveTrade.side} ${newActiveTrade.strike} Entered @ ₹${newActiveTrade.entryPrice.toFixed(2)} | SL: ₹${(newActiveTrade.stopLoss || 0).toFixed(2)} | Setup: ${newActiveTrade.reasonShort}`);
+      const slTag = newActiveTrade.is3ChartAligned
+        ? `SL (18m Cushion): ₹${(effSL ?? newActiveTrade.stopLoss ?? 0).toFixed(2)}`
+        : `SL: ₹${(effSL ?? newActiveTrade.stopLoss ?? 0).toFixed(2)}`;
+      barDecision = `✓ Entered ${newActiveTrade.side} ${newActiveTrade.strike} @ ₹${newActiveTrade.entryPrice.toFixed(2)} | ${slTag} | Setup: ${newActiveTrade.reasonShort || newActiveTrade.setupName}`;
+      console.log(`\n🎯 [TRADE ENTRY] ${newActiveTrade.side} ${newActiveTrade.strike} Entered @ ₹${newActiveTrade.entryPrice.toFixed(2)} | ${slTag} | Setup: ${newActiveTrade.reasonShort}`);
       this.emit('WATERFALL_TRADE_OPEN', {
         trade: newActiveTrade,
         sessionStats: this.getLiveSummary()
@@ -705,17 +882,57 @@ class LiveWaterfallEngine {
     else if (newActiveTrade) {
       barStatus = 'IN_POSITION';
       const optBar = newActiveTrade.side === 'CE' ? barCE : barPE;
-      const curLtp = optBar ? optBar.close : newActiveTrade.entryPrice;
+      const curLtp = optBar ? optBar.close : (newActiveTrade.lastPrice || newActiveTrade.entryPrice);
       const curHigh = optBar ? optBar.high : curLtp;
+      newActiveTrade.lastPrice = curLtp;
+      newActiveTrade.barsHeld = Math.max(0, i - (newActiveTrade.entryIndex ?? i));
+      const slBuf = this.options.slBuffer !== undefined ? this.options.slBuffer : 2.50;
+      const effSL = newActiveTrade.stopLoss != null
+        ? (newActiveTrade.invalidationLevel ? newActiveTrade.stopLoss : Math.round((newActiveTrade.stopLoss - slBuf) * 20) / 20)
+        : null;
+      newActiveTrade.effectiveStopLoss = effSL;
+
+      // 18m Incubation Complete Alert: notify Live UI & Telegram right when 6-bar cushion ends so trader places Hard SL in Kite
+      const reqBars = newActiveTrade.incubationCushionBars || (this.options.alignmentCushionBars || 6);
+      if (newActiveTrade.is3ChartAligned && !newActiveTrade.incubationSLAlertSent && newActiveTrade.barsHeld >= reqBars && effSL != null) {
+        newActiveTrade.incubationSLAlertSent = true;
+        newActiveTrade.incubationEndedAt = timeOnly;
+        if (!Array.isArray(newActiveTrade.slHistory)) newActiveTrade.slHistory = [];
+        const incEntry = {
+          time: timeOnly,
+          type: 'INCUBATION_END',
+          oldSL: null,
+          newSL: effSL,
+          price: curLtp,
+          note: `18m Incubation Ended — Place Hard Kite SL @ ₹${effSL.toFixed(2)}`
+        };
+        newActiveTrade.slHistory.push(incEntry);
+        console.log(`\n⏰ [18m INCUBATION END] ${newActiveTrade.strike} cushion ended at ${timeOnly} IST — Set Hard Kite SL @ ₹${effSL.toFixed(2)}`);
+        this.emit('WATERFALL_SL_UPDATE', {
+          trade: newActiveTrade,
+          oldSL: null,
+          newSL: effSL,
+          isIncubationEnd: true,
+          trailingFloor: newActiveTrade.trailingFloor ?? null,
+          trailingFloorPts: newActiveTrade.trailingFloorPts ?? null,
+          slEntry: incEntry
+        });
+        telegramNotifier.sendSLUpdate(newActiveTrade, null, effSL, false, null, true).catch(e => console.warn('Telegram 18m SL err:', e.message));
+      }
+
       this.checkAndEmitMilestones(newActiveTrade, curLtp, curHigh, timeOnly);
       const pts = curLtp - newActiveTrade.entryPrice;
-      barDecision = `🎯 Holding ${newActiveTrade.side} ${newActiveTrade.strike} @ ₹${curLtp.toFixed(2)} (${pts >= 0 ? '+' : ''}${pts.toFixed(2)} pts) | SL: ₹${(newActiveTrade.stopLoss || 0).toFixed(2)}`;
+      const floorTxt = newActiveTrade.trailingFloor
+        ? ` | Floor: ₹${newActiveTrade.trailingFloor.toFixed(2)} (+${(newActiveTrade.trailingFloorPts ?? (newActiveTrade.trailingFloor - newActiveTrade.entryPrice)).toFixed(1)} pts)`
+        : '';
+      barDecision = `🎯 Holding ${newActiveTrade.side} ${newActiveTrade.strike} @ ₹${curLtp.toFixed(2)} (${pts >= 0 ? '+' : ''}${pts.toFixed(2)} pts) | SL: ₹${(effSL ?? newActiveTrade.stopLoss ?? 0).toFixed(2)}${floorTxt}`;
     }
     // 4. Trade Skipped
     else if (newSkippedCount > priorSkippedCount) {
       skippedTrade = this.session.state.skippedTrades[newSkippedCount - 1];
       barStatus = 'SKIPPED';
-      barDecision = `🚫 Filter Skip: ${skippedTrade.skipReason}`;
+      const armedSuffix = armedWatches.length ? ` | ⚡ Armed: ${armedWatches.map(w => `${w.strike} (${w.triggerText})`).join(', ')}` : '';
+      barDecision = `🚫 Filter Skip: ${skippedTrade.skipReason}${armedSuffix}`;
       console.log(`\n🛡️ [SKIP] ${skippedTrade.side} ${skippedTrade.strike} skipped: ${skippedTrade.skipReason}`);
       this.emit('WATERFALL_TRADE_SKIPPED', {
         skipped: skippedTrade,
@@ -734,19 +951,83 @@ class LiveWaterfallEngine {
 
       const ceBias = barCE ? (barCE.close > barCE.ema9 ? `CE ${ceClose} > 9 EMA (${ceEMA})` : `CE ${ceClose} < 9 EMA`) : 'CE —';
       const peBias = barPE ? (barPE.close > barPE.ema9 ? `PE ${peClose} > 9 EMA` : `PE ${peClose} < 9 EMA (${peEMA})`) : 'PE —';
+      const armedSuffix = armedWatches.length ? ` | ⚡ Armed: ${armedWatches.map(w => `${w.strike} (${w.triggerText})`).join(', ')}` : '';
 
-      barDecision = `Capital Protected: Evaluated 3m bar closes (${ceBias}, ${peBias}, Spot ${spotClose}). No fresh crossover setup; awaiting confluence trigger.`;
+      barDecision = `Capital Protected: Evaluated 3m bar closes (${ceBias}, ${peBias}, Spot ${spotClose}). No fresh crossover setup; awaiting confluence trigger.${armedSuffix}`;
     }
 
-    // Stop Loss / Trailing Updated
+    // Evaluate daily +100 / +150 pts Hurray milestones on every synchronized bar (closed + open)
+    this.checkAndEmitDailyMilestones(timeOnly, newActiveTrade ? newActiveTrade.lastPrice : null);
+
+    // Armed Watch Pre-Alert (newly armed queues waiting 1-5 bars to fire)
+    if (newlyArmedWatches.length > 0 && !newActiveTrade) {
+      console.log(`\n⚡ [ARMED WATCH] ${newlyArmedWatches.map(w => `${w.strike} (${w.setup}: ${w.triggerText})`).join(' | ')}`);
+      this.emit('WATERFALL_ARMED_WATCH', {
+        watches: armedWatches,
+        newlyArmed: newlyArmedWatches,
+        timeOnly
+      });
+      telegramNotifier.sendArmedWatch(newlyArmedWatches, timeOnly, this.session.dayLabel).catch(e => console.warn('Telegram Armed Watch err:', e.message));
+    }
+
+    // Stop Loss / Trailing Updated (ratchet-up only; never emit wider SL or SL below locked trailing floor)
     if (priorActiveTrade && newActiveTrade && priorActiveTrade.stopLoss !== newActiveTrade.stopLoss) {
-      console.log(`\n🛡️ [SL TRAIL] ${newActiveTrade.strike} Stop Loss moved from ₹${(priorActiveTrade.stopLoss || 0).toFixed(2)} -> ₹${(newActiveTrade.stopLoss || 0).toFixed(2)}`);
+      const slBuf = this.options.slBuffer !== undefined ? this.options.slBuffer : 2.50;
+      const effNewSL = newActiveTrade.stopLoss != null
+        ? (newActiveTrade.invalidationLevel ? newActiveTrade.stopLoss : Math.round((newActiveTrade.stopLoss - slBuf) * 20) / 20)
+        : newActiveTrade.stopLoss;
+      newActiveTrade.effectiveStopLoss = effNewSL;
+      const oldSL = priorActiveTrade.effectiveStopLoss ?? priorActiveTrade.stopLoss;
+      const lockedFloor = newActiveTrade.trailingFloor ?? null;
+      const isStrictTighten = effNewSL != null && (oldSL == null || effNewSL > oldSL) && (lockedFloor == null || effNewSL > lockedFloor);
+      if (isStrictTighten) {
+        if (!Array.isArray(newActiveTrade.slHistory)) newActiveTrade.slHistory = [];
+        const slEntry = {
+          time: timeOnly,
+          type: 'SL',
+          oldSL,
+          newSL: effNewSL,
+          price: newActiveTrade.lastPrice ?? newActiveTrade.entryPrice,
+          note: 'Stop Loss Trailed'
+        };
+        newActiveTrade.slHistory.push(slEntry);
+        console.log(`\n🛡️ [SL TRAIL] ${newActiveTrade.strike} Stop Loss moved from ₹${(oldSL || 0).toFixed(2)} -> ₹${effNewSL.toFixed(2)}`);
+        this.emit('WATERFALL_SL_UPDATE', {
+          trade: newActiveTrade,
+          oldSL,
+          newSL: effNewSL,
+          trailingFloor: newActiveTrade.trailingFloor ?? null,
+          trailingFloorPts: newActiveTrade.trailingFloorPts ?? null,
+          slEntry
+        });
+        telegramNotifier.sendSLUpdate(newActiveTrade, oldSL, effNewSL).catch(e => console.warn('Telegram SL err:', e.message));
+      }
+    }
+    if (priorActiveTrade && newActiveTrade && newActiveTrade.trailingFloor != null && priorActiveTrade.trailingFloor !== newActiveTrade.trailingFloor) {
+      const floorPts = newActiveTrade.trailingFloorPts ?? Math.round((newActiveTrade.trailingFloor - newActiveTrade.entryPrice) * 10) / 10;
+      const oldFloor = priorActiveTrade.trailingFloor ?? priorActiveTrade.stopLoss;
+      if (!Array.isArray(newActiveTrade.slHistory)) newActiveTrade.slHistory = [];
+      const floorEntry = {
+        time: timeOnly,
+        type: 'FLOOR',
+        oldSL: oldFloor,
+        newSL: newActiveTrade.trailingFloor,
+        pts: floorPts,
+        price: newActiveTrade.lastPrice ?? newActiveTrade.entryPrice,
+        note: `+${floorPts.toFixed(1)} pts Protected Floor`
+      };
+      newActiveTrade.slHistory.push(floorEntry);
+      console.log(`\n🛡️ [TRAILING FLOOR] ${newActiveTrade.strike} Protected Floor raised to ₹${newActiveTrade.trailingFloor.toFixed(2)} (+${floorPts.toFixed(1)} pts)`);
       this.emit('WATERFALL_SL_UPDATE', {
         trade: newActiveTrade,
-        oldSL: priorActiveTrade.stopLoss,
-        newSL: newActiveTrade.stopLoss
+        isTrailingFloor: true,
+        oldSL: oldFloor,
+        newSL: newActiveTrade.stopLoss,
+        trailingFloor: newActiveTrade.trailingFloor,
+        trailingFloorPts: floorPts,
+        slEntry: floorEntry
       });
-      telegramNotifier.sendSLUpdate(newActiveTrade, priorActiveTrade.stopLoss, newActiveTrade.stopLoss).catch(e => console.warn('Telegram SL err:', e.message));
+      telegramNotifier.sendSLUpdate(newActiveTrade, oldFloor, newActiveTrade.trailingFloor, true, floorPts).catch(e => console.warn('Telegram Floor err:', e.message));
     }
 
     const candleAudit = {
@@ -786,13 +1067,18 @@ class LiveWaterfallEngine {
         hammer: this.session.state.pendingHammerBreak,
         ceBounce: this.session.state.pendingCEBounce,
         cprReversal: this.session.state.pendingCPRReversal,
+        cprR1Breakout: this.session.state.pendingCPRR1Breakout,
         rmiReclaim: this.session.state.pendingRMIReclaim,
         rmiBounce: this.session.state.pendingRMIBounce,
         candleBAlignment: this.session.state.pendingCandleBAlignment,
+        sellZoneBreakout: this.session.state.pendingSellZoneBreakout,
+        ceLineBreakout: this.session.state.pendingCELineBreakout,
       },
+      armedWatches,
       allSignals: this.getFullState().allSignals,
       syncedBars: this.session.syncedBars,
       latestBar: candleAudit,
+      dailyProfitMilestones: this.session.dailyProfitMilestones,
       summary: this.getLiveSummary()
     });
 
@@ -929,6 +1215,7 @@ class LiveWaterfallEngine {
 
     this.session.state.executedTrades.push(tradeRecord);
     this.session.state.activeTrade = null;
+    this.checkAndEmitDailyMilestones(timeOnly);
     this.saveSessionSnapshot();
 
     console.log(`\n🚪 [MANUAL EXIT] ${tradeRecord.side} ${tradeRecord.strike} Exited @ ₹${exitPrice.toFixed(2)} | Net P&L: ₹${netPnL.toFixed(2)} (${grossPoints.toFixed(2)} pts) | Reason: ${reason}`);
@@ -1028,6 +1315,11 @@ class LiveWaterfallEngine {
       status: 'ok',
       dayKey: this.session.dayKey,
       dayLabel: this.session.dayLabel,
+      currentCEFile: this.session.currentCEFile,
+      currentPEFile: this.session.currentPEFile,
+      lastSpotPrice: this.session.lastSpotPrice,
+      lastCEPrice: this.session.lastCEPrice,
+      lastPEPrice: this.session.lastPEPrice,
       cockpit: this.session.cockpit,
       activeTrade: this.session.state.activeTrade,
       pending: {
@@ -1035,16 +1327,197 @@ class LiveWaterfallEngine {
         hammer: this.session.state.pendingHammerBreak,
         ceBounce: this.session.state.pendingCEBounce,
         cprReversal: this.session.state.pendingCPRReversal,
+        cprR1Breakout: this.session.state.pendingCPRR1Breakout,
         rmiReclaim: this.session.state.pendingRMIReclaim,
         rmiBounce: this.session.state.pendingRMIBounce,
         candleBAlignment: this.session.state.pendingCandleBAlignment,
+        sellZoneBreakout: this.session.state.pendingSellZoneBreakout,
+        ceLineBreakout: this.session.state.pendingCELineBreakout,
       },
+      zones: {
+        buyZones: this.session.state.buyZones || { CE: null, PE: null },
+        sellZones: this.session.state.sellZones || { CE: null, PE: null },
+      },
+      strategyState: {
+        buyZones: this.session.state.buyZones || { CE: null, PE: null },
+        sellZones: this.session.state.sellZones || { CE: null, PE: null },
+        justExitedReason: this.session.state.justExitedReason ?? null,
+        justExitedSide: this.session.state.justExitedSide ?? null,
+        justExitedNetPnL: this.session.state.justExitedNetPnL ?? null,
+        dailyConsecutiveLosses: this.session.state.dailyConsecutiveLosses ?? 0,
+        dailyLosses: this.session.state.dailyLosses ?? 0,
+        dayHigh: this.session.state.dayHigh ?? null,
+        dayLow: this.session.state.dayLow ?? null,
+        lastCETouchIndex: this.session.state.lastCETouchIndex || { CE: -999, PE: -999 },
+        last200EMAReject: this.session.state.last200EMAReject || null,
+      },
+      alertedWatchKeys: Array.from(this.session._alertedWatchKeys || []),
+      dailyProfitMilestones: this.session.dailyProfitMilestones,
+      armedWatches: this.extractArmedWatches(this.session.state),
       executedTrades: this.session.state.executedTrades,
       skippedTrades: this.session.state.skippedTrades,
       syncedBars: this.session.syncedBars || [],
       allSignals,
       summary: this.getLiveSummary()
     };
+  }
+
+  /**
+   * Normalizes active queued setups (when flat) into standardized Armed Watch objects
+   * so Live UI and Telegram can pre-alert the trader 1-4 bars ahead of entry confirmation.
+   */
+  extractArmedWatches(state, currentIdx = null, timeOnly = null) {
+    if (!state || state.activeTrade) return [];
+    const curTime = timeOnly || this.session?.cockpit?.lastSyncTime || '';
+    const endTime = this.options?.entryEndTime || '14:45';
+    if (curTime && curTime >= endTime) return [];
+    const watches = [];
+    const curIdx = currentIdx !== null ? currentIdx : Math.max(0, (this.session?.times?.length || 1) - 1);
+    const strikeLabel = (fileOrSide, side) => {
+      if (fileOrSide) return rules.cleanStrikeName(fileOrSide);
+      const sym = side === 'PE' ? this.session?.currentPEFile : this.session?.currentCEFile;
+      return sym ? rules.cleanStrikeName(sym) : (side || 'NIFTY');
+    };
+
+    const sz = state.pendingSellZoneBreakout;
+    if (sz && sz.active && (sz.expireIndex == null || curIdx < sz.expireIndex)) {
+      const label = sz.trapKind === 'SHORT_STOP' ? 'Setup 18B CE Short Stop Breakout' : 'Setup 18 Sell Zone Breakout';
+      watches.push({
+        watchKey: `SZ:${sz.side}:${sz.signalIndex}:${sz.ceiling}`,
+        setup: label,
+        side: sz.side,
+        strike: strikeLabel(sz.file, sz.side),
+        triggerText: sz.ceiling != null ? `Close > ₹${Number(sz.ceiling).toFixed(2)}` : 'Breakout close',
+        triggerPrice: sz.ceiling ?? null,
+        refLow: sz.signalLow ?? null,
+        armedTime: sz.triggerTime || '—',
+        barsLeft: sz.expireIndex != null ? Math.max(0, sz.expireIndex - curIdx) : null
+      });
+    }
+
+    const r1 = state.pendingCPRR1Breakout;
+    if (r1 && r1.active && curIdx < r1.signalIndex + 5) {
+      watches.push({
+        watchKey: `R1B:${r1.side}:${r1.signalIndex}`,
+        setup: 'Setup 19 Option CPR R1 Breakout',
+        side: r1.side,
+        strike: r1.strike || strikeLabel(r1.file, r1.side),
+        triggerText: 'Close > R1 & 9 EMA (3-Chart + Spot cleared)',
+        triggerPrice: null,
+        refLow: null,
+        armedTime: r1.skipTime || '—',
+        barsLeft: Math.max(0, (r1.signalIndex + 5) - curIdx)
+      });
+    }
+
+    const rmi = state.pendingRMIReclaim;
+    if (rmi && rmi.active && curIdx < rmi.signalIndex + 3) {
+      watches.push({
+        watchKey: `RMI:${rmi.side}:${rmi.signalIndex}`,
+        setup: 'Setup 12 RMI Center Reclaim',
+        side: rmi.side,
+        strike: strikeLabel(rmi.file, rmi.side),
+        triggerText: rmi.rmiCenter != null ? `Close > RMI ₹${Number(rmi.rmiCenter).toFixed(2)}` : 'Close > RMI Center',
+        triggerPrice: rmi.rmiCenter ?? null,
+        refLow: rmi.signalLow ?? null,
+        armedTime: rmi.signalTime || '—',
+        barsLeft: Math.max(0, (rmi.signalIndex + 3) - curIdx)
+      });
+    }
+
+    const ceb = state.pendingCEBounce;
+    if (ceb && ceb.active && curIdx < ceb.signalIndex + 1) {
+      watches.push({
+        watchKey: `CEB:${ceb.side}:${ceb.signalIndex}`,
+        setup: 'Setup 10 Chandelier Springboard',
+        side: ceb.side,
+        strike: strikeLabel(ceb.file, ceb.side),
+        triggerText: ceb.candleAClose != null ? `Close > ₹${Number(ceb.candleAClose).toFixed(2)}` : 'Green follow-through close',
+        triggerPrice: ceb.candleAClose ?? null,
+        refLow: ceb.candleALow != null ? Math.round((ceb.candleALow - 2.5) * 100) / 100 : null,
+        armedTime: ceb.candleATime || '—',
+        barsLeft: Math.max(0, (ceb.signalIndex + 1) - curIdx)
+      });
+    }
+
+    const cb = state.pendingCandleBAlignment;
+    if (cb && cb.active && curIdx < cb.signalIndex + 1) {
+      watches.push({
+        watchKey: `CB13:${cb.side}:${cb.signalIndex}`,
+        setup: 'Setup 13 Candle B Trend Breakout',
+        side: cb.side,
+        strike: strikeLabel(cb.file, cb.side),
+        triggerText: cb.signalHigh != null ? `Close > ₹${Number(cb.signalHigh).toFixed(2)} (3-Chart)` : '3-Chart Candle B Breakout',
+        triggerPrice: cb.signalHigh ?? null,
+        refLow: cb.signalLow ?? null,
+        armedTime: cb.candleATime || '—',
+        barsLeft: Math.max(0, (cb.signalIndex + 1) - curIdx)
+      });
+    }
+
+    const ret = state.pendingRetracement;
+    if (ret && ret.active && (ret.signalIndex == null || curIdx < ret.signalIndex + 10)) {
+      watches.push({
+        watchKey: `RET:${ret.side}:${ret.signalIndex}`,
+        setup: '50% Discount Retracement Queue',
+        side: ret.side,
+        strike: ret.strike || strikeLabel(ret.file, ret.side),
+        triggerText: ret.floor != null && ret.signalHigh != null
+          ? `Pullback / hold [₹${Number(ret.floor).toFixed(1)}–₹${Number(ret.signalHigh).toFixed(1)}]`
+          : 'Discount pullback hold',
+        triggerPrice: ret.signalHigh ?? null,
+        refLow: ret.signalLow ?? ret.floor ?? null,
+        armedTime: 'Queued',
+        barsLeft: ret.signalIndex != null ? Math.max(0, (ret.signalIndex + 10) - curIdx) : null
+      });
+    }
+
+    const rev = state.pendingCPRReversal;
+    if (rev && rev.active && curIdx < rev.signalIndex + 1) {
+      watches.push({
+        watchKey: `REV:${rev.targetSide}:${rev.signalIndex}`,
+        setup: 'Setup 12 Opposite CPR R1 Reversal',
+        side: rev.targetSide,
+        strike: rev.targetStrike || strikeLabel(rev.targetFile, rev.targetSide),
+        triggerText: rev.oppBar0Close != null ? `Green close > ₹${Number(rev.oppBar0Close).toFixed(2)}` : 'Green reversal confirm',
+        triggerPrice: rev.oppBar0Close ?? null,
+        refLow: rev.oppBar0Low != null ? Math.round((rev.oppBar0Low - 1) * 100) / 100 : null,
+        armedTime: rev.triggerTime || '—',
+        barsLeft: Math.max(0, (rev.signalIndex + 1) - curIdx)
+      });
+    }
+
+    const cel = state.pendingCELineBreakout;
+    if (cel && cel.active && (cel.expireIndex == null || curIdx < cel.expireIndex)) {
+      watches.push({
+        watchKey: `CEL:${cel.side}:${cel.signalIndex}`,
+        setup: 'Setup 17 CE Line Wick Breakout',
+        side: cel.side,
+        strike: strikeLabel(cel.file, cel.side),
+        triggerText: cel.targetHigh != null ? `Close > ₹${Number(cel.targetHigh).toFixed(2)}` : 'CE Wick Breakout',
+        triggerPrice: cel.targetHigh ?? null,
+        refLow: cel.signalLow ?? null,
+        armedTime: cel.signalTime || '—',
+        barsLeft: cel.expireIndex != null ? Math.max(0, cel.expireIndex - curIdx) : null
+      });
+    }
+
+    const rmib = state.pendingRMIBounce;
+    if (rmib && (rmib.supportIndex == null || curIdx < rmib.supportIndex + 2)) {
+      watches.push({
+        watchKey: `RMIB:${rmib.side}:${rmib.supportIndex}`,
+        setup: 'RMI Bounce Support Queue',
+        side: rmib.side,
+        strike: strikeLabel(rmib.file, rmib.side),
+        triggerText: rmib.rmiCenter != null ? `Confirm > RMI ₹${Number(rmib.rmiCenter).toFixed(2)}` : 'RMI Bounce Confirm',
+        triggerPrice: rmib.rmiCenter ?? null,
+        refLow: null,
+        armedTime: rmib.supportTime || '—',
+        barsLeft: rmib.supportIndex != null ? Math.max(0, (rmib.supportIndex + 2) - curIdx) : null
+      });
+    }
+
+    return watches;
   }
 }
 

@@ -754,7 +754,8 @@ app.get('/api/waterfall/run', (req, res) => {
     const enableHighRunnerFloor = req.query.enableHighRunnerFloor !== undefined ? (req.query.enableHighRunnerFloor === 'true' || req.query.enableHighRunnerFloor === true) : true;
     const enableBuyZoneBounce = req.query.enableBuyZoneBounce !== undefined ? (req.query.enableBuyZoneBounce === 'true' || req.query.enableBuyZoneBounce === true) : true;
     const enableBuyZone9EMAReclaim = req.query.enableBuyZone9EMAReclaim !== undefined ? (req.query.enableBuyZone9EMAReclaim === 'true' || req.query.enableBuyZone9EMAReclaim === true) : true;
-    const enableFailedBreakout3ChartExit = req.query.enableFailedBreakout3ChartExit !== undefined ? (req.query.enableFailedBreakout3ChartExit === 'true' || req.query.enableFailedBreakout3ChartExit === true) : true;
+    const enableFailedBreakout3ChartExit = req.query.enableFailedBreakout3ChartExit !== undefined ? (req.query.enableFailedBreakout3ChartExit === 'true' || req.query.enableFailedBreakout3ChartExit === true) : false;
+    const enableCPRR1Breakout = req.query.enableCPRR1Breakout !== undefined ? (req.query.enableCPRR1Breakout === 'true' || req.query.enableCPRR1Breakout === true) : true;
     const filterBuySignalUpperWick = req.query.filterBuySignalUpperWick !== undefined ? (req.query.filterBuySignalUpperWick === 'true' || req.query.filterBuySignalUpperWick === true) : true;
     const enableAfternoonBelow200EMAGuard = req.query.enableAfternoonBelow200EMAGuard !== undefined ? (req.query.enableAfternoonBelow200EMAGuard === 'true' || req.query.enableAfternoonBelow200EMAGuard === true) : true;
     const enableAfternoonClimaxCap = req.query.enableAfternoonClimaxCap !== undefined ? (req.query.enableAfternoonClimaxCap === 'true' || req.query.enableAfternoonClimaxCap === true) : true;
@@ -762,7 +763,7 @@ app.get('/api/waterfall/run', (req, res) => {
     const enableCESpringboard = req.query.enableCESpringboard !== undefined ? (req.query.enableCESpringboard === 'true' || req.query.enableCESpringboard === true) : true;
     const enableSpot200EMAGuard = req.query.enableSpot200EMAGuard !== undefined ? (req.query.enableSpot200EMAGuard === 'true' || req.query.enableSpot200EMAGuard === true) : true;
     const fixedTarget = (req.query.fixedTarget !== undefined && req.query.fixedTarget !== '' && !isNaN(parseFloat(req.query.fixedTarget))) ? parseFloat(req.query.fixedTarget) : null;
-    const dateFilter = req.query.dateFilter || '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18';
+    const dateFilter = req.query.dateFilter || '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18,2026-12-21,2026-12-22,2026-12-23,2026-12-24';
 
     const result = runWaterfallBacktest({
       lotSize, commission, slippage, entryStartTime, entryEndTime, strikeMode, targetPts,
@@ -803,6 +804,7 @@ app.get('/api/waterfall/run', (req, res) => {
       enableBuyZoneBounce,
       enableBuyZone9EMAReclaim,
       enableFailedBreakout3ChartExit,
+      enableCPRR1Breakout,
       filterBuySignalUpperWick,
       enableAfternoonBelow200EMAGuard,
       enableAfternoonClimaxCap,

@@ -48,6 +48,7 @@ const state = {
   allSignals: [],
   syncedBars: [],
   pendingQueues: {},
+  armedWatches: [],
   lastSkipped: null,
   renderedWaterfallList: [],
   sessionStats: null,
@@ -251,6 +252,9 @@ function handleWsMessage(msg) {
       case 'WATERFALL_MILESTONE_REACHED':
         handleWaterfallMilestoneReached(msg.data);
         break;
+      case 'WATERFALL_DAILY_MILESTONE':
+        handleWaterfallDailyMilestone(msg.data);
+        break;
       case 'WATERFALL_TRADE_EXIT':
         handleWaterfallTradeExit(msg.data);
         break;
@@ -259,6 +263,9 @@ function handleWsMessage(msg) {
         break;
       case 'WATERFALL_TRADE_SKIPPED':
         handleWaterfallTradeSkipped(msg.data);
+        break;
+      case 'WATERFALL_ARMED_WATCH':
+        handleWaterfallArmedWatch(msg.data);
         break;
       case 'LIVE_WATERFALL_RESET':
         handleLiveWaterfallReset(msg.data);
@@ -299,13 +306,17 @@ function handleLiveWaterfallInit(data) {
     state.allSignals = data.allSignals ? [...data.allSignals] : [];
     state.syncedBars = data.syncedBars ? [...data.syncedBars] : [];
     state.pendingQueues = data.pending || {};
+    state.armedWatches = Array.isArray(data.armedWatches) ? data.armedWatches : [];
+    state.dailyProfitMilestones = data.dailyProfitMilestones || null;
 
     if (data.cockpit?.spot) updateCockpitTile('SPOT', data.cockpit.spot);
     if (data.cockpit?.ce) updateCockpitTile('CE', data.cockpit.ce);
     if (data.cockpit?.pe) updateCockpitTile('PE', data.cockpit.pe);
 
     updateActiveTradeCard(data.activeTrade);
+    renderArmedWatchStrip();
     updateSessionStats(data.summary, data.dayLabel);
+    updateDailyHurrayUI(state.dailyProfitMilestones);
     updateDirectiveHub();
   } catch (e) {
     console.error('Error in handleLiveWaterfallInit:', e);
@@ -325,6 +336,7 @@ function handleLiveTick(data) {
     // If active trade is open, refresh live P&L with this tick
     if (state.activeTrade) {
       updateActiveTradeCard(state.activeTrade);
+      updateDailyPointsReadout();
     }
     updateDirectiveHub();
   } catch (e) {
@@ -343,6 +355,10 @@ function handleLiveBarSync(data) {
     }
     state.activeTrade = data.activeTrade;
     state.pendingQueues = data.pending || {};
+    state.armedWatches = Array.isArray(data.armedWatches) ? data.armedWatches : [];
+    if (data.dailyProfitMilestones) {
+      state.dailyProfitMilestones = data.dailyProfitMilestones;
+    }
     if (data.allSignals) {
       state.allSignals = data.allSignals;
     }
@@ -350,7 +366,9 @@ function handleLiveBarSync(data) {
       state.syncedBars = data.syncedBars;
     }
     updateActiveTradeCard(data.activeTrade);
+    renderArmedWatchStrip();
     updateSessionStats(data.summary);
+    updateDailyHurrayUI(state.dailyProfitMilestones);
     updateDirectiveHub();
   } catch (e) {
     console.error('Error in handleLiveBarSync:', e);
@@ -362,9 +380,11 @@ function handleWaterfallTradeOpen(data) {
   if (!data || !data.trade) return;
   const t = data.trade;
   state.activeTrade = t;
+  state.armedWatches = [];
   state.waterfallTrades.push(t);
   state.allSignals.push({ ...t, status: 'EXECUTED' });
   updateActiveTradeCard(t);
+  renderArmedWatchStrip();
   const isCE = t.side === 'CE';
   showToast(isCE ? 'buy' : 'sell', `🎯 Live Trade OPEN: ${t.side} ${t.strike}`, `Entered @ ₹${formatPrice(t.entryPrice)} | SL: ₹${formatPrice(t.stopLoss)} | ${t.reasonShort || t.setupName}`);
 
@@ -419,7 +439,7 @@ function showTradeEntryModal(trade) {
       </div>
       <div class="te-item">
         <div class="te-label">Stop Loss</div>
-        <div class="te-value red">₹${formatPrice(trade.stopLoss)}</div>
+        <div class="te-value red">₹${formatPrice(trade.effectiveStopLoss ?? trade.stopLoss)}</div>
       </div>
       <div class="te-item">
         <div class="te-label">Entry Time</div>
@@ -432,8 +452,10 @@ function showTradeEntryModal(trade) {
     </div>
     <div class="te-directive-box ${isCE ? '' : 'pe-trade'}">
       <strong>🚀 ZERODHA ACTION:</strong> BUY <b>${trade.strike}</b> ${trade.side} — <b>${trade.lotSize || 75} qty</b> at market price (≈ ₹${formatPrice(trade.entryPrice)}).<br>
-      Set <strong>Stop Loss Limit</strong> @ <span style="color:#ef4444; font-weight:700;">₹${formatPrice(trade.stopLoss)}</span> immediately after entry.<br>
-      <span style="color:var(--text-secondary); font-size:11px;">Engine will send exit signal via WebSocket when SL/Target/Exit trigger fires.</span>
+      ${trade.is3ChartAligned
+        ? `<span style="color:#fbbf24; font-weight:700;">⏳ 18m Incubation Cushion Active:</span> Hold through early wicks (close/catastrophic -25 pt guard only). You will receive an alert after 18m to set Hard Kite SL @ <span style="color:#ef4444; font-weight:700;">₹${formatPrice(trade.effectiveStopLoss ?? trade.stopLoss)}</span>.<br>`
+        : `Set <strong>Hard Stop Loss Limit</strong> @ <span style="color:#ef4444; font-weight:700;">₹${formatPrice(trade.effectiveStopLoss ?? trade.stopLoss)}</span> immediately after entry.<br>`}
+      <span style="color:var(--text-secondary); font-size:11px;">Engine exits at exact SL once resting SL is active (even if candle closes beyond SL).</span>
     </div>
   `;
 
@@ -472,11 +494,13 @@ function playChime(kind) {
       const now = ctx.currentTime;
       const notes = kind === 'entry'
         ? [[659.25, 0, 0.18], [880, 0.18, 0.18], [1174.66, 0.36, 0.45]]
-        : kind === 'exit_loss'
-          ? [[659.25, 0, 0.2], [440, 0.22, 0.45]]
-          : kind === 'exit_win'
-            ? [[587.33, 0, 0.18], [880, 0.2, 0.45]]
-            : [[kind === 50 ? 880 : (kind === 30 ? 659.25 : 523.25), 0, 0.5]];
+        : (kind === 'hurray_100' || kind === 'hurray_150')
+          ? [[523.25, 0, 0.14], [659.25, 0.14, 0.14], [783.99, 0.28, 0.14], [1046.50, 0.42, 0.55]]
+          : kind === 'exit_loss'
+            ? [[659.25, 0, 0.2], [440, 0.22, 0.45]]
+            : kind === 'exit_win'
+              ? [[587.33, 0, 0.18], [880, 0.2, 0.45]]
+              : [[kind === 50 ? 880 : (kind === 30 ? 659.25 : 523.25), 0, 0.5]];
 
       for (const [freq, offset, dur] of notes) {
         const osc = ctx.createOscillator();
@@ -527,6 +551,111 @@ function handleWaterfallMilestoneReached(data) {
 
   // 4. Show milestone popup modal
   showMilestoneModal(data);
+}
+
+// ─── DAILY +100 / +150 PTS HURRAY ALERT HANDLERS ─────────────
+function computeLiveDailyPoints() {
+  const closedPts = (state.waterfallTrades || []).reduce((acc, t) => acc + (t.grossPoints || 0), 0);
+  let openPts = 0;
+  if (state.activeTrade) {
+    const t = state.activeTrade;
+    const isCE = t.side === 'CE';
+    const tile = isCE ? state.cockpit?.ce : state.cockpit?.pe;
+    const curLtp = tile?.close ?? t.lastPrice ?? t.entryPrice;
+    openPts = (curLtp || 0) - (t.entryPrice || 0);
+  }
+  return {
+    closedPts: Math.round(closedPts * 100) / 100,
+    openPts: Math.round(openPts * 100) / 100,
+    totalPts: Math.round((closedPts + openPts) * 100) / 100
+  };
+}
+
+function updateDailyPointsReadout() {
+  const el = document.getElementById('valDayPts');
+  if (!el) return;
+  const { totalPts } = computeLiveDailyPoints();
+  el.textContent = `${totalPts >= 0 ? '+' : ''}${totalPts.toFixed(2)} pts`;
+  el.style.color = totalPts >= 100 ? '#fde047' : (totalPts >= 0 ? '#4ade80' : '#f87171');
+}
+
+function updateDailyHurrayUI(dm, latestAlertData = null) {
+  updateDailyPointsReadout();
+  const b100 = document.getElementById('badgeDay100');
+  const b150 = document.getElementById('badgeDay150');
+  const hit100 = !!dm?.pts100?.reached;
+  const hit150 = !!dm?.pts150?.reached;
+
+  if (b100) {
+    if (hit100) {
+      b100.textContent = '🥳 100p ✓';
+      b100.style.background = 'rgba(250,204,21,0.2)';
+      b100.style.color = '#fde047';
+      b100.style.border = '1px solid rgba(250,204,21,0.45)';
+    } else {
+      b100.textContent = '100p ⏳';
+      b100.style.background = 'rgba(148,163,184,0.12)';
+      b100.style.color = 'var(--text-muted)';
+      b100.style.border = 'none';
+    }
+  }
+  if (b150) {
+    if (hit150) {
+      b150.textContent = '🏆 150p ✓';
+      b150.style.background = 'rgba(74,222,128,0.22)';
+      b150.style.color = '#4ade80';
+      b150.style.border = '1px solid rgba(74,222,128,0.5)';
+    } else {
+      b150.textContent = '150p ⏳';
+      b150.style.background = 'rgba(148,163,184,0.12)';
+      b150.style.color = 'var(--text-muted)';
+      b150.style.border = 'none';
+    }
+  }
+
+  const banner = document.getElementById('dailyHurrayBanner');
+  if (banner && (hit100 || hit150)) {
+    const emojiEl = document.getElementById('dailyHurrayEmoji');
+    const titleEl = document.getElementById('dailyHurrayTitle');
+    const detailEl = document.getElementById('dailyHurrayDetail');
+    const activeInfo = hit150 ? dm.pts150 : dm.pts100;
+    const totPts = latestAlertData?.totalPoints ?? activeInfo?.points ?? computeLiveDailyPoints().totalPts;
+    const hitTime = latestAlertData?.time ?? activeInfo?.time ?? '—';
+    const netAmt = latestAlertData?.netPnL ?? activeInfo?.netPnL;
+    if (emojiEl) emojiEl.textContent = hit150 ? '🎉🏆' : '🥳🎊';
+    if (titleEl) {
+      titleEl.textContent = hit150
+        ? `HURRAY! +150 PTS SUPER DAY UNLOCKED! (${hitTime} IST)`
+        : `HURRAY! +100 PTS DAILY PROFIT TARGET REACHED! (${hitTime} IST)`;
+    }
+    if (detailEl) {
+      const netTxt = netAmt != null ? ` (~${netAmt >= 0 ? '+' : ''}₹${formatPrice(netAmt)} net)` : '';
+      detailEl.textContent = `Today's cumulative profit crossed +${Number(totPts).toFixed(2)} pts${netTxt}. Protect your gains!`;
+    }
+    if (latestAlertData) {
+      banner.style.display = 'flex';
+    }
+  } else if (banner && !hit100 && !hit150) {
+    banner.style.display = 'none';
+  }
+}
+
+function handleWaterfallDailyMilestone(data) {
+  if (!data) return;
+  if (data.dailyProfitMilestones) {
+    state.dailyProfitMilestones = data.dailyProfitMilestones;
+  }
+  const target = data.milestone || 100;
+  const isSuper = target >= 150;
+  playChime(isSuper ? 'hurray_150' : 'hurray_100');
+  updateDailyHurrayUI(state.dailyProfitMilestones, data);
+
+  const netTxt = data.netPnL != null ? ` (+₹${formatPrice(data.netPnL)} net)` : '';
+  showToast(
+    'buy',
+    isSuper ? `🎉🏆 HURRAY! +150 PTS SUPER DAY!` : `🥳🎊 HURRAY! +100 PTS DAY REACHED!`,
+    `Overall daily profit reached +${Number(data.totalPoints).toFixed(2)} pts${netTxt} @ ${data.time || ''} IST!`
+  );
 }
 
 function showMilestoneModal(data) {
@@ -662,11 +791,29 @@ function handleWaterfallTradeExit(data) {
 function handleWaterfallSLUpdate(data) {
   if (!data || !data.trade) return;
   if (state.activeTrade) {
-    state.activeTrade.stopLoss = data.newSL;
+    if (data.newSL !== undefined && !data.isIncubationEnd) state.activeTrade.stopLoss = data.newSL;
+    if (data.trade.effectiveStopLoss !== undefined) state.activeTrade.effectiveStopLoss = data.trade.effectiveStopLoss;
+    if (data.isIncubationEnd) state.activeTrade.incubationSLAlertSent = true;
+    if (data.trailingFloor !== undefined) state.activeTrade.trailingFloor = data.trailingFloor;
+    if (data.trailingFloorPts !== undefined) state.activeTrade.trailingFloorPts = data.trailingFloorPts;
+    if (Array.isArray(data.trade.slHistory)) state.activeTrade.slHistory = data.trade.slHistory;
+    else if (data.slEntry) {
+      if (!Array.isArray(state.activeTrade.slHistory)) state.activeTrade.slHistory = [];
+      state.activeTrade.slHistory.push(data.slEntry);
+    }
     updateActiveTradeCard(state.activeTrade);
   }
   updateDirectiveHub();
-  showToast('info', `🛡️ Trailing SL Updated`, `${data.trade.strike} SL moved to ₹${formatPrice(data.newSL)}`);
+  renderWaterfallLiveTable();
+  if (data.isIncubationEnd) {
+    playChime('entry');
+    showToast('sell', `⏰ 18m Incubation Done — SET KITE SL NOW`, `${data.trade.strike}: Place Hard SL Limit @ ₹${formatPrice(data.newSL)} in Zerodha/Kite immediately!`);
+  } else if (data.isTrailingFloor && data.trailingFloor != null) {
+    const fPts = data.trailingFloorPts != null ? ` (+${Number(data.trailingFloorPts).toFixed(1)} pts)` : '';
+    showToast('info', `🛡️ Trailing Floor Locked`, `${data.trade.strike} Floor moved to ₹${formatPrice(data.trailingFloor)}${fPts} — Move SL in Zerodha!`);
+  } else {
+    showToast('info', `🛡️ Trailing SL Updated`, `${data.trade.strike} SL moved to ₹${formatPrice(data.newSL)}`);
+  }
 }
 
 function handleWaterfallTradeSkipped(data) {
@@ -682,6 +829,56 @@ function handleWaterfallTradeSkipped(data) {
   renderWaterfallLiveTable();
 }
 
+function handleWaterfallArmedWatch(data) {
+  if (!data) return;
+  state.armedWatches = Array.isArray(data.watches) ? data.watches : [];
+  renderArmedWatchStrip();
+  updateActiveTradeCard(state.activeTrade);
+  const newly = Array.isArray(data.newlyArmed) && data.newlyArmed.length ? data.newlyArmed : state.armedWatches;
+  if (newly.length > 0 && !state.activeTrade) {
+    const summary = newly.map(w => `${w.strike} (${w.setup}: ${w.triggerText})`).join(' | ');
+    playChime(25);
+    showToast('info', `⚡ ARMED WATCH (${data.timeOnly || ''} IST)`, `Prepare in Kite: ${summary}`);
+  }
+}
+
+function renderArmedWatchStrip() {
+  const strip = document.getElementById('armedWatchStrip');
+  const itemsEl = document.getElementById('armedWatchItems');
+  const metaEl = document.getElementById('armedWatchMeta');
+  if (!strip || !itemsEl) return;
+
+  const watches = (!state.activeTrade && Array.isArray(state.armedWatches)) ? state.armedWatches : [];
+  if (watches.length === 0) {
+    strip.style.display = 'none';
+    itemsEl.innerHTML = '';
+    return;
+  }
+
+  strip.style.display = 'block';
+  if (metaEl) metaEl.textContent = `${watches.length} queued setup${watches.length > 1 ? 's' : ''} watching next candle close`;
+  itemsEl.innerHTML = watches.map(w => {
+    const isCE = w.side === 'CE';
+    const sideColor = isCE ? '#22c55e' : '#ef4444';
+    const lowHtml = w.refLow != null ? `<span>Ref Low: <b style="color:#f87171;">₹${formatPrice(w.refLow)}</b></span>` : '';
+    const expHtml = w.barsLeft != null ? `<span>Window: <b>${w.barsLeft}b left</b></span>` : '';
+    return `
+      <div style="flex:1; min-width:260px; padding:8px 10px; border-radius:8px; background:rgba(15,23,42,0.75); border:1px solid rgba(245,158,11,0.35); display:flex; flex-direction:column; gap:4px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <span style="font-size:12px; font-weight:800; color:${sideColor};">${w.strike}</span>
+          <span style="font-size:11px; color:#38bdf8; font-weight:600;">${w.setup}</span>
+          <span style="margin-left:auto; font-size:10px; color:var(--text-muted);">Armed @ ${w.armedTime || '—'}</span>
+        </div>
+        <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:11px; color:var(--text);">
+          <span>Trigger: <b style="color:#fbbf24;">${w.triggerText}</b></span>
+          ${lowHtml}
+          ${expHtml}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
 function handleLiveWaterfallReset(data) {
   state.waterfallTrades = [];
   state.waterfallSkips = [];
@@ -690,6 +887,10 @@ function handleLiveWaterfallReset(data) {
   state.activeTrade = null;
   state.lastSkipped = null;
   state.pendingQueues = {};
+  state.armedWatches = [];
+  state.dailyProfitMilestones = data?.dailyProfitMilestones || null;
+  renderArmedWatchStrip();
+  updateDailyHurrayUI(state.dailyProfitMilestones);
   state.cockpit = { spot: null, ce: null, pe: null, lastSyncTime: null };
 
   // Reset tile displays
@@ -808,7 +1009,34 @@ function updateActiveTradeCard(trade) {
       ptsVal.textContent = `(${pts >= 0 ? '+' : ''}${pts.toFixed(1)} pts)`;
     }
     if (entryEl) entryEl.textContent = `₹${formatPrice(trade.entryPrice)}`;
-    if (slEl) slEl.textContent = trade.stopLoss ? `₹${formatPrice(trade.stopLoss)}` : '—';
+    const dispSL = trade.effectiveStopLoss ?? trade.stopLoss;
+    if (slEl) slEl.textContent = dispSL ? `₹${formatPrice(dispSL)}` : '—';
+    const slModeEl = document.getElementById('wfSLModeBadge');
+    if (slModeEl) {
+      const cushionBars = trade.incubationCushionBars || 6;
+      const barsHeld = trade.barsHeld || 0;
+      if (dispSL == null) {
+        slModeEl.textContent = '';
+      } else if (trade.is3ChartAligned && !trade.incubationSLAlertSent && barsHeld < cushionBars) {
+        slModeEl.textContent = `⏳18m (${barsHeld}/${cushionBars})`;
+        slModeEl.style.color = '#fbbf24';
+      } else {
+        slModeEl.textContent = '🛡️Hard';
+        slModeEl.style.color = '#10b981';
+      }
+    }
+    const floorWrap = document.getElementById('wfTrailingFloorWrap');
+    const floorEl = document.getElementById('wfTrailingFloor');
+    if (floorWrap && floorEl) {
+      if (trade.trailingFloor != null) {
+        const fPts = trade.trailingFloorPts != null ? trade.trailingFloorPts : (trade.trailingFloor - trade.entryPrice);
+        floorEl.textContent = `₹${formatPrice(trade.trailingFloor)} (+${Number(fPts).toFixed(0)}p)`;
+        floorWrap.style.display = 'inline';
+      } else {
+        floorEl.textContent = '—';
+        floorWrap.style.display = 'none';
+      }
+    }
     if (barsEl) barsEl.textContent = trade.barsHeld || 0;
     if (setupEl) setupEl.textContent = trade.reasonShort || trade.setupName || '—';
     updateActiveTradeMilestoneBadges(trade.milestones);
@@ -818,8 +1046,13 @@ function updateActiveTradeCard(trade) {
       badge.textContent = 'POSITION';
       badge.className = 'role-badge pos';
     }
-    if (statusEl) statusEl.textContent = 'FLAT / WAITING';
-    if (pulse) pulse.className = 'active-pulse';
+    const armed = Array.isArray(state.armedWatches) ? state.armedWatches : [];
+    if (statusEl) {
+      statusEl.textContent = armed.length > 0
+        ? `⚡ ARMED: ${armed.map(w => w.strike).join(', ')}`
+        : 'FLAT / WAITING';
+    }
+    if (pulse) pulse.className = armed.length > 0 ? 'active-pulse pulse-amber' : 'active-pulse';
     if (pnlVal) {
       pnlVal.textContent = '—';
       pnlVal.className = 'active-pnl-val';
@@ -827,6 +1060,14 @@ function updateActiveTradeCard(trade) {
     if (ptsVal) ptsVal.textContent = '—';
     if (entryEl) entryEl.textContent = '—';
     if (slEl) slEl.textContent = '—';
+    const slModeEl = document.getElementById('wfSLModeBadge');
+    if (slModeEl) slModeEl.textContent = '';
+    const floorWrap = document.getElementById('wfTrailingFloorWrap');
+    const floorEl = document.getElementById('wfTrailingFloor');
+    if (floorWrap && floorEl) {
+      floorEl.textContent = '—';
+      floorWrap.style.display = 'none';
+    }
     if (barsEl) barsEl.textContent = '0';
     if (setupEl) setupEl.textContent = '—';
     updateActiveTradeMilestoneBadges(null);
@@ -886,6 +1127,7 @@ function updateSessionStats(stats, dayLabel) {
   }
   if (grossEl) grossEl.textContent = `${grossPnL >= 0 ? '+' : ''}₹${formatPrice(grossPnL)}`;
   if (brokEl) brokEl.textContent = `₹${brokerage.toLocaleString('en-IN')}`;
+  updateDailyPointsReadout();
 
   // Runner Milestone Cards (25, 30, 50 pts reach)
   const execTrades = state.waterfallTrades || [];
@@ -1103,7 +1345,19 @@ function updateDirectiveHub() {
       actionMain.textContent = `ZERODHA ORDER: LONG ${activeTrade.side} ${activeTrade.strike} @ ₹${formatPrice(activeTrade.entryPrice)}`;
     }
     if (actionSub) {
-      actionSub.innerHTML = `<strong>ACTION REQUIRED:</strong> In Zerodha, buy <b>1 lot (75 qty)</b> of <b>${activeTrade.strike} ${activeTrade.side}</b>. Set Initial Stoploss-Limit @ <b style="color:var(--red);">₹${formatPrice(activeTrade.stopLoss)}</b>. Initial Profit Target: <b style="color:var(--green);">₹${formatPrice(activeTrade.entryPrice + 15)} (+15 pts)</b>. Setup: <em>${activeTrade.reasonShort || activeTrade.setupName}</em>.`;
+      const dispSL = activeTrade.effectiveStopLoss ?? activeTrade.stopLoss;
+      const cushionBars = activeTrade.incubationCushionBars || 6;
+      const barsHeld = activeTrade.barsHeld || 0;
+      const inIncubation = activeTrade.is3ChartAligned && !activeTrade.incubationSLAlertSent && barsHeld < cushionBars;
+      const slNotice = dispSL == null
+        ? 'Structural exit alerts active.'
+        : inIncubation
+          ? `<span style="color:#fbbf24;"><strong>⏳ 18m INCUBATION (${barsHeld}/${cushionBars}):</strong> Hard SL alert fires at 18m — then set Kite SL @ <b>₹${formatPrice(dispSL)}</b>.</span>`
+          : `Set/Keep <strong style="color:var(--red);">HARD KITE SL @ ₹${formatPrice(dispSL)}</strong>.`;
+      const floorNotice = activeTrade.trailingFloor != null
+        ? ` | <b style="color:var(--green);">TRAILING FLOOR ACTIVE: Move Zerodha SL to ₹${formatPrice(activeTrade.trailingFloor)} (+${Number(activeTrade.trailingFloorPts ?? (activeTrade.trailingFloor - activeTrade.entryPrice)).toFixed(1)} pts)</b>`
+        : '';
+      actionSub.innerHTML = `<strong>ACTION REQUIRED:</strong> In Zerodha, buy <b>1 lot (75 qty)</b> of <b>${activeTrade.strike} ${activeTrade.side}</b>. ${slNotice} Initial Profit Target: <b style="color:var(--green);">₹${formatPrice(activeTrade.entryPrice + 15)} (+15 pts)</b>.${floorNotice} Setup: <em>${activeTrade.reasonShort || activeTrade.setupName}</em>.`;
     }
   } else if (state.lastSkipped) {
     const sk = state.lastSkipped;
@@ -1243,9 +1497,11 @@ function renderWaterfallLiveTable() {
   if (state.activeTrade) {
     const isCE = state.activeTrade.side === 'CE';
     const optBar = isCE ? state.cockpit?.ce : state.cockpit?.pe;
-    const ltp = optBar?.close || state.activeTrade.entryPrice;
-    const pts = ltp - state.activeTrade.entryPrice;
-    const pnl = pts * (state.activeTrade.lotSize || 75);
+    const ltp = optBar?.close || state.activeTrade.lastPrice || state.activeTrade.entryPrice;
+    const pts = Math.round((ltp - state.activeTrade.entryPrice) * 100) / 100;
+    const pnl = Math.round(pts * (state.activeTrade.lotSize || 75) * 100) / 100;
+    const livePeak = state.activeTrade.maxHigh !== undefined ? Math.max(state.activeTrade.maxHigh, ltp) : ltp;
+    const liveMaxPts = Math.round((livePeak - state.activeTrade.entryPrice) * 100) / 100;
     const liveTrough = state.activeTrade.minLow !== undefined ? Math.min(state.activeTrade.minLow, ltp) : ltp;
     const liveMinPts = Math.round((liveTrough - state.activeTrade.entryPrice) * 100) / 100;
 
@@ -1254,6 +1510,8 @@ function renderWaterfallLiveTable() {
       status: 'LIVE',
       currentPrice: ltp,
       grossPoints: pts,
+      peakHigh: livePeak,
+      maxPointsRun: liveMaxPts,
       troughLow: liveTrough,
       minPointsRun: liveMinPts,
       netPnL: pnl,
@@ -1738,6 +1996,19 @@ function openReasoningModal(idx) {
     .map(b => b.trim())
     .filter(Boolean);
 
+  const slHistory = Array.isArray(item.slHistory) ? item.slHistory : [];
+  const slTrailHtml = slHistory.length > 0
+    ? slHistory.map(h => {
+        const arrow = h.oldSL != null ? `₹${formatPrice(h.oldSL)} → <b>₹${formatPrice(h.newSL)}</b>` : `<b>₹${formatPrice(h.newSL)}</b>`;
+        const ptsTag = h.pts != null ? ` (+${Number(h.pts).toFixed(1)} pts)` : '';
+        const ltpTag = h.price != null ? ` @ LTP ₹${formatPrice(h.price)}` : '';
+        return `<li>🛡️ <b>${h.time || '—'}</b> — ${h.note || h.type}: ${arrow}${ptsTag}${ltpTag}</li>`;
+      }).join('')
+    : (item.trailingFloor != null
+        ? `<li>🛡️ <b>Protected Floor Active</b>: ₹${formatPrice(item.stopLoss ?? item.initialStopLoss)} → <b>₹${formatPrice(item.trailingFloor)}</b> (+${Number(item.trailingFloorPts ?? (item.trailingFloor - item.entryPrice)).toFixed(1)} pts locked)</li>`
+        : '');
+  const maxPtsFmt = item.maxPointsRun !== undefined ? formatPrice(item.maxPointsRun) : formatPrice(item.grossPoints || 0);
+
   body.innerHTML = `
     <div class="reason-meta-grid">
       <div class="reason-meta-item">
@@ -1758,6 +2029,13 @@ function openReasoningModal(idx) {
         <span class="reason-meta-lbl">Option Price / Entry</span>
         <span class="reason-meta-val mono">₹${formatPrice(item.entryPrice || item.price)}</span>
       </div>
+      ${isLive && item.currentPrice != null ? `
+      <div class="reason-meta-item">
+        <span class="reason-meta-lbl">Current LTP / Live P&L</span>
+        <span class="reason-meta-val mono" style="color:${item.netPnL >= 0 ? 'var(--green)' : 'var(--red)'};">
+          ₹${formatPrice(item.currentPrice)} (${item.grossPoints >= 0 ? '+' : ''}${formatPrice(item.grossPoints)} pts · ${item.netPnL >= 0 ? '+' : ''}₹${formatPrice(item.netPnL)})
+        </span>
+      </div>` : ''}
       ${item.exitPrice != null ? `
       <div class="reason-meta-item">
         <span class="reason-meta-lbl">Exit Price</span>
@@ -1771,21 +2049,43 @@ function openReasoningModal(idx) {
       </div>` : ''}
       ${(item.status === 'EXECUTED' || item.status === 'LIVE') ? `
       <div class="reason-meta-item">
+        <span class="reason-meta-lbl">Initial / Active SL</span>
+        <span class="reason-meta-val mono" style="color:#f87171;">
+          ${(item.initialStopLoss != null && item.initialStopLoss !== item.stopLoss)
+            ? `₹${formatPrice(item.initialStopLoss)} → ₹${formatPrice(item.stopLoss)}`
+            : (item.stopLoss != null ? `₹${formatPrice(item.stopLoss)}` : '—')}
+        </span>
+      </div>
+      <div class="reason-meta-item">
+        <span class="reason-meta-lbl">Trailing Protected Floor</span>
+        <span class="reason-meta-val mono" style="color:${item.trailingFloor != null ? '#10b981' : 'var(--text-muted)'}; font-weight:700;">
+          ${item.trailingFloor != null
+            ? `₹${formatPrice(item.trailingFloor)} (+${Number(item.trailingFloorPts ?? (item.trailingFloor - item.entryPrice)).toFixed(1)} pts)`
+            : '— (Not locked yet)'}
+        </span>
+      </div>
+      <div class="reason-meta-item">
         <span class="reason-meta-lbl">25 Pts Reached?</span>
         <span class="reason-meta-val" style="color:${(item.is25pointsReached || item.milestones?.pts25?.reached) ? '#4ade80' : 'var(--text-muted)'}; font-weight:700;">
-          ${(item.is25pointsReached || item.milestones?.pts25?.reached) ? '✅ Yes' : '❌ No'} <span style="font-size:10px; font-weight:normal;">(+${item.maxPointsRun !== undefined ? item.maxPointsRun : (item.grossPoints || 0)} pts)</span>
+          ${(item.is25pointsReached || item.milestones?.pts25?.reached) ? '✅ Yes' : '❌ No'} <span style="font-size:10px; font-weight:normal;">(+${maxPtsFmt} pts)</span>
         </span>
       </div>
       <div class="reason-meta-item">
         <span class="reason-meta-lbl">30 Pts Reached?</span>
         <span class="reason-meta-val" style="color:${(item.is30pointsReached || item.milestones?.pts30?.reached) ? '#4ade80' : 'var(--text-muted)'}; font-weight:700;">
-          ${(item.is30pointsReached || item.milestones?.pts30?.reached) ? '✅ Yes' : '❌ No'} <span style="font-size:10px; font-weight:normal;">(+${item.maxPointsRun !== undefined ? item.maxPointsRun : (item.grossPoints || 0)} pts)</span>
+          ${(item.is30pointsReached || item.milestones?.pts30?.reached) ? '✅ Yes' : '❌ No'} <span style="font-size:10px; font-weight:normal;">(+${maxPtsFmt} pts)</span>
         </span>
       </div>
       <div class="reason-meta-item">
         <span class="reason-meta-lbl">50 Pts Reached?</span>
         <span class="reason-meta-val" style="color:${(item.is50pointsReached || item.milestones?.pts50?.reached) ? '#4ade80' : 'var(--text-muted)'}; font-weight:700;">
-          ${(item.is50pointsReached || item.milestones?.pts50?.reached) ? '✅ Yes' : '❌ No'} <span style="font-size:10px; font-weight:normal;">(+${item.maxPointsRun !== undefined ? item.maxPointsRun : (item.grossPoints || 0)} pts)</span>
+          ${(item.is50pointsReached || item.milestones?.pts50?.reached) ? '✅ Yes' : '❌ No'} <span style="font-size:10px; font-weight:normal;">(+${maxPtsFmt} pts)</span>
+        </span>
+      </div>
+      <div class="reason-meta-item">
+        <span class="reason-meta-lbl">Peak High (MFE)</span>
+        <span class="reason-meta-val mono" style="color:var(--green); font-weight:700;">
+          +${maxPtsFmt} pts <span style="font-size:10px; font-weight:normal; color:var(--text-muted);">(Peak ₹${item.peakHigh != null ? formatPrice(item.peakHigh) : (item.maxHigh != null ? formatPrice(item.maxHigh) : '—')})</span>
         </span>
       </div>
       <div class="reason-meta-item">
@@ -1809,6 +2109,7 @@ function openReasoningModal(idx) {
       <div class="reason-box-content">
         <ul class="reason-notes-list">
           ${reasonBullets.map(bullet => `<li>${bullet}</li>`).join('')}
+          ${slTrailHtml}
         </ul>
       </div>
     </div>

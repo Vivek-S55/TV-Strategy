@@ -666,6 +666,34 @@ const SINGLE_PRIMARY_ASSIGNMENTS = {
     refStrike: 25700,
     CE: ['NSE_NIFTY261222C25500, 3.csv'],
     PE: ['NSE_NIFTY261222P25900, 3.csv']
+  },
+  '2026-12-21': {
+    dayLabel: 'Monday, Dec 21',
+    niftyOpen: 25731.50,
+    refStrike: 25750,
+    CE: ['NSE_NIFTY261222C25500, 3.csv'],
+    PE: ['NSE_NIFTY261222P25900, 3.csv']
+  },
+  '2026-12-22': {
+    dayLabel: 'Tuesday, Dec 22',
+    niftyOpen: 25580.20,
+    refStrike: 25600,
+    CE: ['NSE_NIFTY261222C25300, 3.csv'],
+    PE: ['NSE_NIFTY261222P25800, 3.csv']
+  },
+  '2026-12-23': {
+    dayLabel: 'Wednesday, Dec 23',
+    niftyOpen: 25409.75,
+    refStrike: 25400,
+    CE: ['NSE_NIFTY261229C25300, 3.csv'],
+    PE: ['NSE_NIFTY261229P25700, 3.csv']
+  },
+  '2026-12-24': {
+    dayLabel: 'Thursday, Dec 24',
+    niftyOpen: 25427.80,
+    refStrike: 25450,
+    CE: ['NSE_NIFTY261229C25300, 3.csv'],
+    PE: ['NSE_NIFTY261229P25700, 3.csv']
   }
 };
 
@@ -1047,6 +1075,34 @@ const MULTI_STRIKE_ASSIGNMENTS = {
     refStrike: 25700,
     CE: ['NSE_NIFTY261222C25500, 3.csv'],
     PE: ['NSE_NIFTY261222P25900, 3.csv']
+  },
+  '2026-12-21': {
+    dayLabel: 'Monday, Dec 21',
+    niftyOpen: 25731.50,
+    refStrike: 25750,
+    CE: ['NSE_NIFTY261222C25500, 3.csv'],
+    PE: ['NSE_NIFTY261222P25900, 3.csv']
+  },
+  '2026-12-22': {
+    dayLabel: 'Tuesday, Dec 22',
+    niftyOpen: 25580.20,
+    refStrike: 25600,
+    CE: ['NSE_NIFTY261222C25300, 3.csv'],
+    PE: ['NSE_NIFTY261222P25800, 3.csv']
+  },
+  '2026-12-23': {
+    dayLabel: 'Wednesday, Dec 23',
+    niftyOpen: 25409.75,
+    refStrike: 25400,
+    CE: ['NSE_NIFTY261229C25300, 3.csv'],
+    PE: ['NSE_NIFTY261229P25700, 3.csv']
+  },
+  '2026-12-24': {
+    dayLabel: 'Thursday, Dec 24',
+    niftyOpen: 25427.80,
+    refStrike: 25450,
+    CE: ['NSE_NIFTY261229C25300, 3.csv'],
+    PE: ['NSE_NIFTY261229P25700, 3.csv']
   }
 };
 
@@ -1157,6 +1213,7 @@ function runConfluenceDay(dayKey, dayCfg, options = {}) {
     pendingHammerBreak: null,
     pendingCEBounce: null,
     pendingCPRReversal: null,
+    pendingCPRR1Breakout: null,
     pendingRMIReclaim: null,
     pendingCandleBAlignment: null,
     justExitedReason: null,
@@ -1324,7 +1381,8 @@ function runWaterfallBacktest(options = {}) {
   const enableHighRunnerFloor = options.enableHighRunnerFloor !== undefined ? (options.enableHighRunnerFloor === true || options.enableHighRunnerFloor === 'true') : true;
   const enableBuyZoneBounce = options.enableBuyZoneBounce !== undefined ? (options.enableBuyZoneBounce === true || options.enableBuyZoneBounce === 'true') : true;
   const enableBuyZone9EMAReclaim = options.enableBuyZone9EMAReclaim !== undefined ? (options.enableBuyZone9EMAReclaim === true || options.enableBuyZone9EMAReclaim === 'true') : true;
-  const enableFailedBreakout3ChartExit = options.enableFailedBreakout3ChartExit !== undefined ? (options.enableFailedBreakout3ChartExit === true || options.enableFailedBreakout3ChartExit === 'true') : true;
+  const enableFailedBreakout3ChartExit = options.enableFailedBreakout3ChartExit !== undefined ? (options.enableFailedBreakout3ChartExit === true || options.enableFailedBreakout3ChartExit === 'true') : false;
+  const enableCPRR1Breakout = options.enableCPRR1Breakout !== undefined ? (options.enableCPRR1Breakout === true || options.enableCPRR1Breakout === 'true') : true;
   const filterBuySignalUpperWick = options.filterBuySignalUpperWick !== undefined ? (options.filterBuySignalUpperWick === true || options.filterBuySignalUpperWick === 'true') : true;
   const enableAfternoonBelow200EMAGuard = options.enableAfternoonBelow200EMAGuard !== undefined ? (options.enableAfternoonBelow200EMAGuard === true || options.enableAfternoonBelow200EMAGuard === 'true') : true;
   const enableAfternoonClimaxCap = options.enableAfternoonClimaxCap !== undefined ? (options.enableAfternoonClimaxCap === true || options.enableAfternoonClimaxCap === 'true') : true;
@@ -1333,7 +1391,7 @@ function runWaterfallBacktest(options = {}) {
   const enableSpot200EMAGuard = options.enableSpot200EMAGuard !== undefined ? (options.enableSpot200EMAGuard === true || options.enableSpot200EMAGuard === 'true') : true;
   const fixedTarget = (options.fixedTarget !== undefined && options.fixedTarget !== '' && !isNaN(parseFloat(options.fixedTarget))) ? parseFloat(options.fixedTarget) : null;
 
-  const DEFAULT_DATE_FILTER = '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18';
+  const DEFAULT_DATE_FILTER = '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18,2026-12-21,2026-12-22,2026-12-23,2026-12-24';
   const dateFilter = options.dateFilter !== undefined ? options.dateFilter : DEFAULT_DATE_FILTER;
   let assignments = options.assignments;
   if (!assignments) {
@@ -1469,6 +1527,7 @@ function runWaterfallBacktest(options = {}) {
         enableBuyZoneBounce,
         enableBuyZone9EMAReclaim,
         enableFailedBreakout3ChartExit,
+        enableCPRR1Breakout,
         filterBuySignalUpperWick,
         enableAfternoonBelow200EMAGuard,
         enableAfternoonClimaxCap,

@@ -41,7 +41,9 @@ function normalizeOptions(options = {}) {
     enableNifty9EMAAlignment: options.enableNifty9EMAAlignment !== undefined ? (options.enableNifty9EMAAlignment === true || options.enableNifty9EMAAlignment === 'true') : true,
     enableOption9EMAFilter: options.enableOption9EMAFilter !== undefined ? (options.enableOption9EMAFilter === true || options.enableOption9EMAFilter === 'true') : true,
     enableCounterBreakoutExit: options.enableCounterBreakoutExit !== undefined ? (options.enableCounterBreakoutExit === true || options.enableCounterBreakoutExit === 'true') : true,
-    enableFailedBreakout3ChartExit: options.enableFailedBreakout3ChartExit !== undefined ? (options.enableFailedBreakout3ChartExit === true || options.enableFailedBreakout3ChartExit === 'true') : true,
+    enableFailedBreakout3ChartExit: options.enableFailedBreakout3ChartExit !== undefined ? (options.enableFailedBreakout3ChartExit === true || options.enableFailedBreakout3ChartExit === 'true') : false,
+    enableCPRR1Breakout: options.enableCPRR1Breakout !== undefined ? (options.enableCPRR1Breakout === true || options.enableCPRR1Breakout === 'true') : true,
+    cprR1BreakoutExpiryBars: options.cprR1BreakoutExpiryBars !== undefined ? parseInt(options.cprR1BreakoutExpiryBars, 10) : 5,
     enableCELineSupportCushion: options.enableCELineSupportCushion !== undefined ? (options.enableCELineSupportCushion === true || options.enableCELineSupportCushion === 'true') : true,
     ceLineCushionThreshold: options.ceLineCushionThreshold !== undefined ? parseFloat(options.ceLineCushionThreshold) : 5.0,
     enableCandleBRMIReclaim: options.enableCandleBRMIReclaim !== undefined ? (options.enableCandleBRMIReclaim === true || options.enableCandleBRMIReclaim === 'true') : true,
@@ -91,6 +93,9 @@ function normalizeOptions(options = {}) {
     enableAfternoonBelow200EMAGuard: options.enableAfternoonBelow200EMAGuard !== undefined ? (options.enableAfternoonBelow200EMAGuard === true || options.enableAfternoonBelow200EMAGuard === 'true') : true,
     enableAfternoonClimaxCap: options.enableAfternoonClimaxCap !== undefined ? (options.enableAfternoonClimaxCap === true || options.enableAfternoonClimaxCap === 'true') : true,
     afternoonMaxBarRange: options.afternoonMaxBarRange !== undefined ? parseFloat(options.afternoonMaxBarRange) : 30.0,
+    enableDoubleWickWallExit: options.enableDoubleWickWallExit !== undefined ? (options.enableDoubleWickWallExit === true || options.enableDoubleWickWallExit === 'true') : true,
+    enable200EMARejectLockout: options.enable200EMARejectLockout !== undefined ? (options.enable200EMARejectLockout === true || options.enable200EMARejectLockout === 'true') : true,
+    ema200RejectLockoutBars: options.ema200RejectLockoutBars !== undefined ? parseInt(options.ema200RejectLockoutBars, 10) : 5,
     buyZoneBounceStartTime: options.buyZoneBounceStartTime || '09:50',
     buyZoneBounceEndTime: options.buyZoneBounceEndTime || '14:30',
     buyZoneBounceMaxBelow9EMA: options.buyZoneBounceMaxBelow9EMA !== undefined ? parseFloat(options.buyZoneBounceMaxBelow9EMA) : 10.0,
@@ -417,16 +422,24 @@ function evaluateTradeExits(ctx) {
     protectedFloor = activeTrade.entryPrice + 2.0;
   }
   if (opts.enableHighRunnerFloor && i > activeTrade.peakBarIndex) {
-    if (runSoFar >= 150.0) {
+    if (runSoFar >= 200.0) {
+      highRunnerFloor = activeTrade.entryPrice + 175.0;
+    } else if (runSoFar >= 150.0) {
       highRunnerFloor = activeTrade.entryPrice + 130.0;
     } else if (runSoFar >= 125.0) {
       highRunnerFloor = activeTrade.entryPrice + 110.0;
     } else if (runSoFar >= 100.0) {
       highRunnerFloor = activeTrade.entryPrice + 90.0;
+    } else if (runSoFar >= 70.0) {
+      highRunnerFloor = activeTrade.entryPrice + 45.0;
     }
     if (highRunnerFloor !== null && (protectedFloor === null || highRunnerFloor > protectedFloor)) {
       protectedFloor = highRunnerFloor;
     }
+  }
+  if (protectedFloor !== null && (activeTrade.trailingFloor == null || protectedFloor > activeTrade.trailingFloor)) {
+    activeTrade.trailingFloor = Math.round(protectedFloor * 100) / 100;
+    activeTrade.trailingFloorPts = Math.round((activeTrade.trailingFloor - activeTrade.entryPrice) * 10) / 10;
   }
 
   // Close below protected floor triggers milestone exit (only after peak bar has passed & when enabled)
@@ -445,7 +458,7 @@ function evaluateTradeExits(ctx) {
     }
   }
 
-  // High-Runner Protected Floor (100+ MFE): exits on 3m candle close below +90 / +110 / +130 pts after peak bar
+  // High-Runner Protected Floor (70+ MFE): exits on 3m candle close below +45 / +90 / +110 / +130 / +175 pts after peak bar
   if (opts.enableHighRunnerFloor && !exitTrigger && highRunnerFloor !== null && curBar && i > activeTrade.peakBarIndex && curBar.close < highRunnerFloor) {
     exitTrigger = true;
     exitReason = `High-Runner Floor SL Triggered: Reached +${runSoFar.toFixed(1)} pts peak; locked +${(highRunnerFloor - activeTrade.entryPrice).toFixed(1)} pts floor (closed at ₹${curBar.close.toFixed(2)})`;
@@ -493,14 +506,18 @@ function evaluateTradeExits(ctx) {
     }
   }
 
-  // Pre-Counter-Breakout Stop Loss Guard for Setup 7 (CPR PP Support Bounce):
-  // Prevents an SL breach from absorbing deeper close loss on the same bar as a Counter-Breakout Exit.
+  // Universal Pre-Counter-Breakout Stop Loss Guard (Row B):
+  // Enforces the trade's existing Stop Loss BEFORE Exit 0 (Counter-Breakout Exit) when outside Incubation
+  // and no Milestone/High-Runner floor is locked, exiting at exact SL even if candle closes deeper.
   const preSlBuffer = opts.slBuffer !== undefined ? opts.slBuffer : 2.50;
-  if (!exitTrigger && activeTrade.isCPRPPBounce && activeTrade.stopLoss && !isIncubationActive && protectedFloor === null && curBar && curBar.low <= activeTrade.stopLoss) {
+  const preBufferedSL = activeTrade.stopLoss
+    ? (activeTrade.invalidationLevel ? activeTrade.stopLoss : (activeTrade.stopLoss - preSlBuffer))
+    : null;
+  if (!exitTrigger && preBufferedSL !== null && !isIncubationActive && protectedFloor === null && curBar && curBar.low <= preBufferedSL) {
     const preRawInv = activeTrade.invalidationLevel || activeTrade.stopLoss;
     exitTrigger = true;
-    activeTrade.targetExitPrice = activeTrade.stopLoss;
-    exitReason = `Stop Loss Hit: Price broke below Stop Loss (₹${activeTrade.stopLoss.toFixed(2)} [Invalidation ₹${preRawInv.toFixed(2)} - ${preSlBuffer.toFixed(2)} pts buffer]); exited at ₹${activeTrade.stopLoss.toFixed(2)}`;
+    activeTrade.targetExitPrice = preBufferedSL;
+    exitReason = `Stop Loss Hit: Price broke below Stop Loss (₹${preBufferedSL.toFixed(2)} [Invalidation ₹${preRawInv.toFixed(2)} - ${preSlBuffer.toFixed(2)} pts buffer]); exited at ₹${preBufferedSL.toFixed(2)}`;
   }
 
   // Exit 0: Counter-Breakout Exit (Suppressed during incubation phase)
@@ -522,7 +539,7 @@ function evaluateTradeExits(ctx) {
             ceLine: curBar.longStop,
             exitReason: `Counter-Breakout Exit: Nifty Spot (Close ₹${barNifty.close.toFixed(2)}) and CE (Close ₹${ctx.barCE.close.toFixed(2)}) fired simultaneous Buy Signals`
           };
-          if (curBar.longStop) {
+          if (curBar.longStop && (activeTrade.stopLoss == null || curBar.longStop > activeTrade.stopLoss) && (protectedFloor === null || curBar.longStop > protectedFloor)) {
             activeTrade.stopLoss = curBar.longStop;
             activeTrade.invalidationLevel = curBar.longStop;
           }
@@ -547,7 +564,7 @@ function evaluateTradeExits(ctx) {
             ceLine: curBar.longStop,
             exitReason: `Counter-Breakout Exit: Nifty Spot (Close ₹${barNifty.close.toFixed(2)}) and PE (Close ₹${ctx.barPE.close.toFixed(2)}) fired simultaneous Sell/Buy Signals`
           };
-          if (curBar.longStop) {
+          if (curBar.longStop && (activeTrade.stopLoss == null || curBar.longStop > activeTrade.stopLoss) && (protectedFloor === null || curBar.longStop > protectedFloor)) {
             activeTrade.stopLoss = curBar.longStop;
             activeTrade.invalidationLevel = curBar.longStop;
           }
@@ -597,7 +614,7 @@ function evaluateTradeExits(ctx) {
 
   if (activeTrade.onlyExitOn9EMA && !exitTrigger && t < "15:15") {
     // Enforce: only exit on 9 EMA or SL or EOD
-  } else
+  } else if (!exitTrigger)
     // Exit 1: EOD Market Close
     if (t >= "15:15") {
       exitTrigger = true;
@@ -743,13 +760,37 @@ function evaluateTradeExits(ctx) {
         ceLine: curBar.longStop,
         exitReason: `Sell Signal Indication Exit: Formed TV short signal confirmation at ₹${curBar.close.toFixed(2)}`
       };
-      if (curBar.longStop) {
+      if (curBar.longStop && (activeTrade.stopLoss == null || curBar.longStop > activeTrade.stopLoss) && (protectedFloor === null || curBar.longStop > protectedFloor)) {
         activeTrade.stopLoss = curBar.longStop;
         activeTrade.invalidationLevel = curBar.longStop;
       }
     } else {
       exitTrigger = true;
       exitReason = `Sell Signal Indication Exit: Formed TV short signal confirmation at ₹${curBar.close.toFixed(2)}`;
+    }
+  }
+
+  // Exit 8a: Threshold-Free 200 EMA / CPR PP Double-Wick Wall Rejection (Pre-Floor)
+  if (!exitTrigger && !activeTrade.onlyExitOn9EMA && opts.enableDoubleWickWallExit && protectedFloor === null && curBar && prevCurBar && barsHeld >= 2) {
+    const prevUW = prevCurBar.high - Math.max(prevCurBar.open, prevCurBar.close);
+    const prevLW = Math.min(prevCurBar.open, prevCurBar.close) - prevCurBar.low;
+    const prevBody = Math.abs(prevCurBar.close - prevCurBar.open);
+    const curUW = curBar.high - Math.max(curBar.open, curBar.close);
+    const curLW = Math.min(curBar.open, curBar.close) - curBar.low;
+    const curBody = Math.abs(curBar.close - curBar.open);
+    if (prevUW > prevLW && prevUW > prevBody && curUW > curLW && curUW > curBody && curBar.high <= prevCurBar.high) {
+      const wallLevels = [
+        { name: "200 EMA", prevVal: prevCurBar.ema200, curVal: curBar.ema200 },
+        { name: "CPR PP", prevVal: prevCurBar.pp, curVal: curBar.pp }
+      ].filter(w => w.prevVal != null && w.curVal != null && activeTrade.entryPrice < w.curVal);
+      const rejectedWall = wallLevels.find(w =>
+        prevCurBar.high >= w.prevVal && prevCurBar.close < w.prevVal &&
+        curBar.high >= w.curVal && curBar.close < w.curVal
+      );
+      if (rejectedWall) {
+        exitTrigger = true;
+        exitReason = `Double-Wick ${rejectedWall.name} Wall Rejection: Two consecutive upper-wick rejections below ${rejectedWall.name} (₹${rejectedWall.curVal.toFixed(2)}); exited at ₹${curBar.close.toFixed(2)}`;
+      }
     }
   }
 
@@ -791,9 +832,11 @@ function evaluateTradeExits(ctx) {
         activeTrade.negStagWaitStart = i;
         exitTrigger = false;
         exitReason = "";
+        delete activeTrade.targetExitPrice;
       } else if (i - activeTrade.negStagWaitStart < opts.stagnationNegWaitBars) {
         exitTrigger = false;
         exitReason = "";
+        delete activeTrade.targetExitPrice;
       }
     }
   }
@@ -846,7 +889,12 @@ function evaluateTradeExits(ctx) {
       is25pointsReached: is25pointsReached,
       is30pointsReached: is30pointsReached,
       is50pointsReached: is50pointsReached,
-      milestones: activeTrade.milestones || {}
+      milestones: activeTrade.milestones || {},
+      initialStopLoss: activeTrade.initialStopLoss ?? activeTrade.stopLoss ?? null,
+      stopLoss: activeTrade.stopLoss ?? null,
+      trailingFloor: activeTrade.trailingFloor ?? null,
+      trailingFloorPts: activeTrade.trailingFloorPts ?? null,
+      slHistory: Array.isArray(activeTrade.slHistory) ? activeTrade.slHistory : null
     };
 
     return {
@@ -858,6 +906,19 @@ function evaluateTradeExits(ctx) {
   }
 
   return { exited: false };
+}
+
+/**
+ * Computes a 2-bar structural Swing-Low Stop Loss (with -25 pt safety cap) for reversal entries.
+ */
+function computeSwingStopLoss(curBar, prevBar, opts, extraFloor = null) {
+  const slBuffer = opts && opts.slBuffer !== undefined ? opts.slBuffer : 2.50;
+  let invalidation = Math.min(curBar.low, prevBar ? prevBar.low : curBar.low);
+  if (extraFloor != null && !isNaN(extraFloor)) {
+    invalidation = Math.min(invalidation, extraFloor);
+  }
+  const stopLoss = Math.round(Math.max(invalidation - slBuffer, curBar.close - 25.0) * 100) / 100;
+  return { stopLoss, invalidationLevel: invalidation };
 }
 
 /**
@@ -1508,6 +1569,7 @@ function evaluateTradeEntries(ctx) {
           state.pendingRMIBounce = null;
           return;
         }
+        const slInfo = computeSwingStopLoss(targetBar, prevTargetBar, opts);
         state.activeTrade = {
           side: targetSide,
           strike: cleanStrikeName(targetFile),
@@ -1516,8 +1578,10 @@ function evaluateTradeEntries(ctx) {
           entryIndex: i,
           entryPrice: targetBar.close,
           signalHigh: Math.max(targetBar.high, state.pendingRMIBounce.supportHigh),
+          stopLoss: slInfo.stopLoss,
+          invalidationLevel: slInfo.invalidationLevel,
           reasonShort: "2-Chart Support Bounce",
-          reasoning: `🎯 Trigger: Supported at ${targetSide} above RMI Center (₹${state.pendingRMIBounce.rmiCenter.toFixed(2)}) and rejected at ${targetSide === "CE" ? "PE" : "CE"} below RMI Center, confirmed by next candle closing above support high (₹${state.pendingRMIBounce.supportHigh.toFixed(2)}) (Entered @ ₹${targetBar.close.toFixed(2)})`
+          reasoning: `🎯 Trigger: Supported at ${targetSide} above RMI Center (₹${state.pendingRMIBounce.rmiCenter.toFixed(2)}) and rejected at ${targetSide === "CE" ? "PE" : "CE"} below RMI Center, confirmed by next candle closing above support high (₹${state.pendingRMIBounce.supportHigh.toFixed(2)}) (Entered @ ₹${targetBar.close.toFixed(2)}, SL @ ₹${slInfo.stopLoss.toFixed(2)})`
         };
         state.pendingRMIBounce = null;
         return;
@@ -1617,14 +1681,13 @@ function evaluateTradeEntries(ctx) {
               state.pendingRetracement.active = false;
               return;
             }
-            // Require touch & close above 9 EMA or 20 EMA on the 50% discount pullback (CE & PE)
+            // Require touch & close above 9 EMA on the 50% discount pullback (CE & PE)
             const touched9 = pBar.ema9 && pBar.low <= pBar.ema9 && pBar.close > pBar.ema9;
-            const touched20 = pBar.ema20 && pBar.low <= pBar.ema20 && pBar.close > pBar.ema20;
-            if (!touched9 && !touched20) {
+            if (!touched9) {
               return;
             }
-            const touchedEmaName = (touched20 && (!touched9 || pBar.ema20 < pBar.ema9)) ? "20 EMA" : "9 EMA";
-            const touchedEmaVal = (touchedEmaName === "20 EMA") ? pBar.ema20 : pBar.ema9;
+            const touchedEmaName = "9 EMA";
+            const touchedEmaVal = pBar.ema9;
             const slBuffer = opts.slBuffer !== undefined ? opts.slBuffer : 2.50;
             const emaStopLoss = touchedEmaVal - slBuffer;
 
@@ -1676,6 +1739,7 @@ function evaluateTradeEntries(ctx) {
         recordSkip(safety, "CE", currentCEFile, barCE.close, t);
         return;
       }
+      const slInfo = computeSwingStopLoss(barCE, null, opts, barCE.pp);
       state.activeTrade = {
         side: "CE",
         strike: cleanStrikeName(currentCEFile),
@@ -1684,8 +1748,10 @@ function evaluateTradeEntries(ctx) {
         entryIndex: i,
         entryPrice: barCE.close,
         signalHigh: barCE.high,
+        stopLoss: slInfo.stopLoss,
+        invalidationLevel: slInfo.invalidationLevel,
         reasonShort: "CPR PP Reversal Entry",
-        reasoning: `🎯 Trigger: 3-chart triangulation confirmed to enter CE at ₹${barCE.close.toFixed(2)} (Nifty reclaimed CPR PP ₹${barNifty.pp.toFixed(2)}, PE broke below CPR PP ₹${barPE.pp.toFixed(2)}, and CE confirmed above CPR PP ₹${barCE.pp.toFixed(2)})`
+        reasoning: `🎯 Trigger: 3-chart triangulation confirmed to enter CE at ₹${barCE.close.toFixed(2)} (Nifty reclaimed CPR PP ₹${barNifty.pp.toFixed(2)}, PE broke below CPR PP ₹${barPE.pp.toFixed(2)}, and CE confirmed above CPR PP ₹${barCE.pp.toFixed(2)}, SL @ ₹${slInfo.stopLoss.toFixed(2)})`
       };
       return;
     } else if (state.justExitedSide === "CE" && barNifty.close < barNifty.pp && barCE.close < barCE.pp && barPE.close > barPE.pp && !isStrictBull) {
@@ -1694,6 +1760,7 @@ function evaluateTradeEntries(ctx) {
         recordSkip(safety, "PE", currentPEFile, barPE.close, t);
         return;
       }
+      const slInfo = computeSwingStopLoss(barPE, null, opts, barPE.pp);
       state.activeTrade = {
         side: "PE",
         strike: cleanStrikeName(currentPEFile),
@@ -1702,8 +1769,10 @@ function evaluateTradeEntries(ctx) {
         entryIndex: i,
         entryPrice: barPE.close,
         signalHigh: barPE.high,
+        stopLoss: slInfo.stopLoss,
+        invalidationLevel: slInfo.invalidationLevel,
         reasonShort: "CPR PP Reversal Entry",
-        reasoning: `🎯 Trigger: 3-chart triangulation confirmed to enter PE at ₹${barPE.close.toFixed(2)} (Nifty broke below CPR PP ₹${barNifty.pp.toFixed(2)}, CE broke below CPR PP ₹${barCE.pp.toFixed(2)}, and PE confirmed above CPR PP ₹${barPE.pp.toFixed(2)})`
+        reasoning: `🎯 Trigger: 3-chart triangulation confirmed to enter PE at ₹${barPE.close.toFixed(2)} (Nifty broke below CPR PP ₹${barNifty.pp.toFixed(2)}, CE broke below CPR PP ₹${barCE.pp.toFixed(2)}, and PE confirmed above CPR PP ₹${barPE.pp.toFixed(2)}, SL @ ₹${slInfo.stopLoss.toFixed(2)})`
       };
       return;
     }
@@ -1715,6 +1784,7 @@ function evaluateTradeEntries(ctx) {
     if (state.justExitedSide === "CE" && barPE && prevPE && barNifty && !isStrictBull) {
       const peHigherHighClose = (barPE.close > prevPE.close && barPE.high > prevPE.high);
       if (peHigherHighClose && barNifty.close < barNifty.open) {
+        const slInfo = computeSwingStopLoss(barPE, prevPE, opts);
         state.activeTrade = {
           side: "PE",
           strike: cleanStrikeName(currentPEFile),
@@ -1723,14 +1793,17 @@ function evaluateTradeEntries(ctx) {
           entryIndex: i,
           entryPrice: barPE.close,
           signalHigh: barPE.high,
+          stopLoss: slInfo.stopLoss,
+          invalidationLevel: slInfo.invalidationLevel,
           reasonShort: "Sell Zone Rejection Reversal",
-          reasoning: `🎯 Trigger: PE formed higher-high close (₹${barPE.close.toFixed(2)} > ₹${prevPE.close.toFixed(2)}) after CE Sell Zone rejection (Entered @ ₹${barPE.close.toFixed(2)})`
+          reasoning: `🎯 Trigger: PE formed higher-high close (₹${barPE.close.toFixed(2)} > ₹${prevPE.close.toFixed(2)}) after CE Sell Zone rejection (Entered @ ₹${barPE.close.toFixed(2)}, SL @ ₹${slInfo.stopLoss.toFixed(2)})`
         };
         return;
       }
     } else if (state.justExitedSide === "PE" && barCE && prevCE && barNifty && !isStrictBear) {
       const ceHigherHighClose = (barCE.close > prevCE.close && barCE.high > prevCE.high);
       if (ceHigherHighClose && barNifty.close > barNifty.open) {
+        const slInfo = computeSwingStopLoss(barCE, prevCE, opts);
         state.activeTrade = {
           side: "CE",
           strike: cleanStrikeName(currentCEFile),
@@ -1739,8 +1812,10 @@ function evaluateTradeEntries(ctx) {
           entryIndex: i,
           entryPrice: barCE.close,
           signalHigh: barCE.high,
+          stopLoss: slInfo.stopLoss,
+          invalidationLevel: slInfo.invalidationLevel,
           reasonShort: "Sell Zone Rejection Reversal",
-          reasoning: `🎯 Trigger: CE formed higher-high close (₹${barCE.close.toFixed(2)} > ₹${prevCE.close.toFixed(2)}) after PE Sell Zone rejection (Entered @ ₹${barCE.close.toFixed(2)})`
+          reasoning: `🎯 Trigger: CE formed higher-high close (₹${barCE.close.toFixed(2)} > ₹${prevCE.close.toFixed(2)}) after PE Sell Zone rejection (Entered @ ₹${barCE.close.toFixed(2)}, SL @ ₹${slInfo.stopLoss.toFixed(2)})`
         };
         return;
       }
@@ -1766,6 +1841,7 @@ function evaluateTradeEntries(ctx) {
         if (!safety.allowed) {
           recordSkip(safety, revSide, revFile, revBar.close, t);
         } else {
+          const slInfo = computeSwingStopLoss(revBar, prevRevBar, opts);
           state.activeTrade = {
             side: revSide,
             strike: cleanStrikeName(revFile),
@@ -1774,8 +1850,10 @@ function evaluateTradeEntries(ctx) {
             entryIndex: i,
             entryPrice: revBar.close,
             signalHigh: revBar.high,
+            stopLoss: slInfo.stopLoss,
+            invalidationLevel: slInfo.invalidationLevel,
             reasonShort: "200 EMA Rejection Reversal",
-            reasoning: `🎯 Trigger: Setup 4c 200 EMA Rejection Reversal — ${state.justExitedSide} exited on 200 EMA Rejection while ${revSide} closed green above 9 EMA (₹${revBar.close.toFixed(2)} > ₹${revBar.ema9.toFixed(2)}) with Spot 9 EMA alignment (Entered @ ₹${revBar.close.toFixed(2)})`
+            reasoning: `🎯 Trigger: Setup 4c 200 EMA Rejection Reversal — ${state.justExitedSide} exited on 200 EMA Rejection while ${revSide} closed green above 9 EMA (₹${revBar.close.toFixed(2)} > ₹${revBar.ema9.toFixed(2)}) with Spot 9 EMA alignment (Entered @ ₹${revBar.close.toFixed(2)}, SL @ ₹${slInfo.stopLoss.toFixed(2)})`
           };
           return;
         }
@@ -1847,10 +1925,14 @@ function evaluateTradeEntries(ctx) {
 
         if (!touchedAndReclaimed || !notOverextended || !isBullishCandle) continue;
 
-        // 2. Spot alignment
-        const spotAligned = (side === 'CE')
+        // 2. Spot alignment (or Strict-Regime Spot Chandelier Rejection/Bounce below/above VWAP)
+        const spotCERejectPE = isStrictBear && barNifty.shortStop && barNifty.high >= barNifty.shortStop - 2.5 && barNifty.close < barNifty.shortStop && barNifty.close < barNifty.open && (!barNifty.vwap || barNifty.close < barNifty.vwap);
+        const spotCEBounceCE = isStrictBull && barNifty.longStop && barNifty.low <= barNifty.longStop + 2.5 && barNifty.close > barNifty.longStop && barNifty.close > barNifty.open && (!barNifty.vwap || barNifty.close > barNifty.vwap);
+        const spotDirectAligned = (side === 'CE')
           ? (barNifty.close > (barNifty.ema9 || barNifty.open) && barNifty.close > (barNifty.ema20 || barNifty.vwap || barNifty.open))
           : (barNifty.close < (barNifty.ema9 || barNifty.open) && barNifty.close < (barNifty.ema20 || barNifty.vwap || barNifty.open));
+        const spotChandelierAligned = (side === 'CE') ? spotCEBounceCE : spotCERejectPE;
+        const spotAligned = spotDirectAligned || spotChandelierAligned;
         if (!spotAligned) continue;
 
         // 3. Opposite strike rejection or failure
@@ -1900,6 +1982,9 @@ function evaluateTradeEntries(ctx) {
 
         // Trigger Entry!
         const isStrictRMI9EMA = (setupTitle === 'Unified RMI Center Support Reclaim');
+        const spotAlignNote = (!spotDirectAligned && spotChandelierAligned)
+          ? (side === 'PE' ? 'Spot rejected Chandelier (₹' + barNifty.shortStop.toFixed(2) + ')' : 'Spot bounced Chandelier (₹' + barNifty.longStop.toFixed(2) + ')')
+          : 'Spot aligned';
         state.activeTrade = {
           side: side,
           strike: cleanStrikeName(file),
@@ -1911,7 +1996,7 @@ function evaluateTradeEntries(ctx) {
           stopLoss: stopLoss,
           isRMIReclaimStrict9EMAExit: isStrictRMI9EMA,
           reasonShort: setupTitle,
-          reasoning: '🎯 Trigger: Setup 8 ' + setupTitle + ' — Tested ' + lvl.name + ' (₹' + lvl.val.toFixed(2) + ', low ₹' + curBar.low.toFixed(2) + ') and reclaimed above (close ₹' + curBar.close.toFixed(2) + '); Opposite strike rejecting overhead levels and Spot aligned (Entered @ ₹' + curBar.close.toFixed(2) + (isStrictRMI9EMA ? ', Exit Rule: Close < 9 EMA Only' : ', SL @ ₹' + stopLoss.toFixed(2) + ' [Risk: ' + riskDist.toFixed(2) + ' pts]') + ')'
+          reasoning: '🎯 Trigger: Setup 8 ' + setupTitle + ' — Tested ' + lvl.name + ' (₹' + lvl.val.toFixed(2) + ', low ₹' + curBar.low.toFixed(2) + ') and reclaimed above (close ₹' + curBar.close.toFixed(2) + '); Opposite strike rejecting overhead levels and ' + spotAlignNote + ' (Entered @ ₹' + curBar.close.toFixed(2) + (isStrictRMI9EMA ? ', Exit Rule: Close < 9 EMA Only' : ', SL @ ₹' + stopLoss.toFixed(2) + ' [Risk: ' + riskDist.toFixed(2) + ' pts]') + ')'
         };
         break;
       }
@@ -2070,6 +2155,7 @@ function evaluateTradeEntries(ctx) {
           recordSkip(safety, "PE", currentPEFile, barPE.close, t);
           return;
         } else {
+          const slInfo = computeSwingStopLoss(barPE, prevPE, opts);
           state.activeTrade = {
             side: "PE",
             strike: cleanStrikeName(currentPEFile),
@@ -2078,8 +2164,10 @@ function evaluateTradeEntries(ctx) {
             entryIndex: i,
             entryPrice: barPE.close,
             signalHigh: barPE.high,
+            stopLoss: slInfo.stopLoss,
+            invalidationLevel: slInfo.invalidationLevel,
             reasonShort: "Spot 200 EMA Rejection Twice Trend Entry",
-            reasoning: `🎯 Trigger: Nifty tested 200 EMA twice (₹${barNifty.ema200.toFixed(2)}) with confirmed bearish rejection (Close ₹${barNifty.close.toFixed(2)} < Prev ₹${prevNifty.close.toFixed(2)}); PE aligned bullish and CE aligned bearish (Entered @ ₹${barPE.close.toFixed(2)})`
+            reasoning: `🎯 Trigger: Nifty tested 200 EMA twice (₹${barNifty.ema200.toFixed(2)}) with confirmed bearish rejection (Close ₹${barNifty.close.toFixed(2)} < Prev ₹${prevNifty.close.toFixed(2)}); PE aligned bullish and CE aligned bearish (Entered @ ₹${barPE.close.toFixed(2)}, SL @ ₹${slInfo.stopLoss.toFixed(2)})`
           };
           return;
         }
@@ -2098,6 +2186,7 @@ function evaluateTradeEntries(ctx) {
           recordSkip(safety, "CE", currentCEFile, barCE.close, t);
           return;
         } else {
+          const slInfo = computeSwingStopLoss(barCE, prevCE, opts);
           state.activeTrade = {
             side: "CE",
             strike: cleanStrikeName(currentCEFile),
@@ -2106,8 +2195,10 @@ function evaluateTradeEntries(ctx) {
             entryIndex: i,
             entryPrice: barCE.close,
             signalHigh: barCE.high,
+            stopLoss: slInfo.stopLoss,
+            invalidationLevel: slInfo.invalidationLevel,
             reasonShort: "Spot 200 EMA Support Twice Trend Entry",
-            reasoning: `🎯 Trigger: Nifty tested 200 EMA twice (₹${barNifty.ema200.toFixed(2)}) with confirmed bullish continuation (Close ₹${barNifty.close.toFixed(2)} > Prev ₹${prevNifty.close.toFixed(2)}); CE aligned bullish and PE aligned bearish (Entered @ ₹${barCE.close.toFixed(2)})`
+            reasoning: `🎯 Trigger: Nifty tested 200 EMA twice (₹${barNifty.ema200.toFixed(2)}) with confirmed bullish continuation (Close ₹${barNifty.close.toFixed(2)} > Prev ₹${prevNifty.close.toFixed(2)}); CE aligned bullish and PE aligned bearish (Entered @ ₹${barCE.close.toFixed(2)}, SL @ ₹${slInfo.stopLoss.toFixed(2)})`
           };
           return;
         }
@@ -2731,6 +2822,22 @@ function evaluateTradeEntries(ctx) {
             targetLevel: floor + (zoneWidth * opts.zoneRetracementPct),
             active: true
           };
+          if (opts.enableSellZoneBreakout && !(isNearPivotInflection && isMacroBlocked)) {
+            const safety = checkPreEntrySafety(side, file, curBar, oppBar, barNifty, t, i, `${side} Buy Signal (${confirmReason || "2-Chart Confirmed"})`, null, opts, state);
+            if (!safety.allowed && safety.isSellZoneTrap) {
+              state.pendingSellZoneBreakout = {
+                active: true,
+                trapKind: safety.trapKind || "SELL_ZONE",
+                side,
+                file,
+                signalIndex: i,
+                expireIndex: i + (opts.sellZoneBreakoutExpiryBars || 4),
+                ceiling: safety.ceiling,
+                signalLow: safety.signalLow,
+                triggerTime: t
+              };
+            }
+          }
         } else {
           if (isNearPivotInflection && isMacroBlocked) continue;
           const safety = checkPreEntrySafety(side, file, curBar, oppBar, barNifty, t, i, `${side} Buy Signal (${confirmReason || "2-Chart Confirmed"})`, null, opts, state);
@@ -2993,6 +3100,15 @@ function processConfluenceBar(ctx) {
       state.justExitedNetPnL = exitRes.tradeRecord ? exitRes.tradeRecord.netPnL : null;
       state.activeTrade = null;
 
+      if (opts.enable200EMARejectLockout && /200 EMA Rejection|Double-Wick 200 EMA/.test(exitRes.exitReason || "") && curBar && curBar.ema200) {
+        state.last200EMAReject = {
+          side: exitRes.exitSide,
+          index: i,
+          wall: curBar.ema200,
+          time: t
+        };
+      }
+
       if (opts.enableSellZoneBreakout && exitRes.exitReason && exitRes.exitReason.includes("Sell Zone Rejection") && curBar) {
         state.pendingSellZoneBreakout = {
           active: true,
@@ -3019,6 +3135,7 @@ function processConfluenceBar(ctx) {
 
   // 2. EVALUATE ENTRIES (if flat)
   const hadActiveBeforeEntry = !!state.activeTrade;
+  const skipLenBeforeEntry = state.skippedTrades.length;
   evaluateTradeEntries({
     state,
     barCE, barPE, barNifty,
@@ -3031,6 +3148,105 @@ function processConfluenceBar(ctx) {
     recordSkip,
     peMap, ceMap, niftyMap
   });
+
+  // Setup 19: Option CPR R1 Breakout Queue (post-native setups; 5-bar window, 3-Chart aligned, checkPreEntrySafety)
+  const circuitTripped = opts.enableDailyCircuitBreaker && (state.dailyConsecutiveLosses || 0) >= (opts.maxConsecutiveLosses || 2);
+  if (!hadActiveBeforeEntry && !state.activeTrade && !circuitTripped && opts.enableCPRR1Breakout && state.pendingCPRR1Breakout && state.pendingCPRR1Breakout.active && t >= opts.entryStartTime && t <= opts.entryEndTime) {
+    const p = state.pendingCPRR1Breakout;
+    const expiryBars = opts.cprR1BreakoutExpiryBars !== undefined ? opts.cprR1BreakoutExpiryBars : 5;
+    if (i - p.signalIndex > expiryBars) {
+      state.pendingCPRR1Breakout = null;
+    } else if (i > p.signalIndex) {
+      const side = p.side;
+      const curBar = side === "CE" ? barCE : barPE;
+      const oppBar = side === "CE" ? barPE : barCE;
+      const prevBar = side === "CE" ? prevCE : prevPE;
+      if (curBar && barNifty && oppBar) {
+        const spotCleared = side === "CE"
+          ? (barNifty.r1 && barNifty.close > barNifty.r1 + 15.0)
+          : (barNifty.s1 && barNifty.close < barNifty.s1 - 15.0);
+        const optR1Cleared = !curBar.r1 || curBar.close > curBar.r1;
+        const isGreen = curBar.close > curBar.open;
+        const aboveEma9 = curBar.ema9 && curBar.close > curBar.ema9;
+        const ceGreenCE = curBar.longStop && curBar.close > curBar.longStop;
+        const spotAligned = side === "CE"
+          ? (barNifty.ema9 && barNifty.close > barNifty.ema9 && barNifty.longStop && barNifty.close > barNifty.longStop)
+          : (barNifty.ema9 && barNifty.close < barNifty.ema9 && barNifty.shortStop && barNifty.close < barNifty.shortStop);
+        const oppAligned = oppBar.ema9 && oppBar.close < oppBar.ema9 && oppBar.shortStop && oppBar.close < oppBar.shortStop;
+
+        if (spotCleared && optR1Cleared && isGreen && aboveEma9 && ceGreenCE && spotAligned && oppAligned) {
+          const safety = checkPreEntrySafety(side, p.file, curBar, oppBar, barNifty, t, i, "Option CPR R1 Breakout Entry", prevBar, opts, state);
+          if (safety.allowed) {
+            const invalidationLevel = prevBar ? Math.min(curBar.low, prevBar.low) : curBar.low;
+            const stopLoss = Math.round((invalidationLevel - 2.5) * 100) / 100;
+            const barsElapsed = i - p.signalIndex;
+            const slDist = Math.round((curBar.close - stopLoss) * 100) / 100;
+            state.activeTrade = {
+              side,
+              strike: p.strike,
+              file: p.file,
+              entryTime: t,
+              entryIndex: i,
+              entryPrice: curBar.close,
+              signalHigh: curBar.high,
+              stopLoss,
+              invalidationLevel,
+              signalCandleLow: null,
+              signalLowTime: null,
+              maxHigh: curBar.close,
+              minLow: curBar.close,
+              is3ChartAligned: true,
+              isConfluenceTrade: true,
+              reasonShort: "Option CPR R1 Breakout Entry",
+              reasoning: `🎯 Trigger: Setup 19 Option CPR R1 Breakout — Option closed cleanly above daily CPR R1 (₹${curBar.r1 ? curBar.r1.toFixed(2) : "—"}) and 9 EMA within ${barsElapsed} bars (${barsElapsed * 3}m) of ${p.skipTime} R1 skip, with 3-chart alignment and Spot past ${side === "CE" ? "R1 + 15" : "S1 - 15"} (Entered @ ₹${curBar.close.toFixed(2)}, SL @ ₹${stopLoss.toFixed(2)} [Invalidation ₹${invalidationLevel.toFixed(2)} - 2.50 pts buffer, Risk: ${slDist.toFixed(2)} pts])`
+            };
+            state.pendingCPRR1Breakout = null;
+          }
+        }
+      }
+    }
+  }
+  if (state.activeTrade && state.pendingCPRR1Breakout) {
+    state.pendingCPRR1Breakout = null;
+  }
+  if (!state.activeTrade && opts.enableCPRR1Breakout && state.skippedTrades.length > skipLenBeforeEntry) {
+    for (let si = skipLenBeforeEntry; si < state.skippedTrades.length; si++) {
+      const sk = state.skippedTrades[si];
+      const sr = sk.skipReason || "";
+      if (/^CPR R1 Ceiling Proximity|^Opening Liquidity Sweep & CPR R1|^Overhead Resistance \/ Wick Filter: CPR R1/.test(sr)) {
+        if (!state.pendingCPRR1Breakout || !state.pendingCPRR1Breakout.active) {
+          state.pendingCPRR1Breakout = {
+            active: true,
+            side: sk.side,
+            strike: sk.strike,
+            file: sk.file,
+            signalIndex: i,
+            skipTime: t
+          };
+        }
+      }
+    }
+  }
+
+  // 2a. FROZEN EXIT-BAR 200 EMA REJECTION COOLDOWN (5 bars same-leg below rejected 200 EMA)
+  if (state.last200EMAReject) {
+    const lockoutBars = opts.ema200RejectLockoutBars !== undefined ? opts.ema200RejectLockoutBars : 5;
+    if (i - state.last200EMAReject.index > lockoutBars) {
+      state.last200EMAReject = null;
+    } else if (!hadActiveBeforeEntry && state.activeTrade && state.activeTrade.entryTime === t && opts.enable200EMARejectLockout) {
+      const r200 = state.last200EMAReject;
+      const tr = state.activeTrade;
+      const cur = tr.side === "CE" ? barCE : barPE;
+      if (tr.side === r200.side && cur && cur.close <= r200.wall) {
+        recordSkip({
+          allowed: false,
+          skipReason: `200 EMA Rejection Lockout (${t}): ${tr.side} closed ₹${cur.close.toFixed(2)} <= rejected ${r200.time} 200 EMA (₹${r200.wall.toFixed(2)}) within ${lockoutBars} bars — ${tr.reasonShort} blocked`,
+          reasoning: `🛡️ 200 EMA Rejection Cooldown: Blocked same-leg ${tr.reasonShort} on ${tr.side} (${i - r200.index} bars after ${r200.time} 200 EMA exit) because price (₹${cur.close.toFixed(2)}) has not reclaimed the rejected ₹${r200.wall.toFixed(2)} level.`
+        }, tr.side, tr.file, tr.entryPrice, t);
+        state.activeTrade = null;
+      }
+    }
+  }
 
   // 2b. POST-13:30 AFTERNOON QUALITY & CLIMAX GUARDS (Rules 1 & 2)
   if (!hadActiveBeforeEntry && state.activeTrade && state.activeTrade.entryTime === t) {

@@ -763,7 +763,8 @@ app.get('/api/waterfall/run', (req, res) => {
     const enableCESpringboard = req.query.enableCESpringboard !== undefined ? (req.query.enableCESpringboard === 'true' || req.query.enableCESpringboard === true) : true;
     const enableSpot200EMAGuard = req.query.enableSpot200EMAGuard !== undefined ? (req.query.enableSpot200EMAGuard === 'true' || req.query.enableSpot200EMAGuard === true) : true;
     const fixedTarget = (req.query.fixedTarget !== undefined && req.query.fixedTarget !== '' && !isNaN(parseFloat(req.query.fixedTarget))) ? parseFloat(req.query.fixedTarget) : null;
-    const dateFilter = req.query.dateFilter || '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18,2026-12-21,2026-12-22,2026-12-23,2026-12-24';
+    const dateFilter = req.query.dateFilter || 'AUTO';
+    const includeToday = req.query.includeToday === 'true';
 
     const result = runWaterfallBacktest({
       lotSize, commission, slippage, entryStartTime, entryEndTime, strikeMode, targetPts,
@@ -812,15 +813,94 @@ app.get('/api/waterfall/run', (req, res) => {
       enableCESpringboard,
       enableSpot200EMAGuard,
       fixedTarget,
-      dateFilter
+      dateFilter,
+      includeToday
     });
-    console.log(`✅ Waterfall Backtest: ${result.summary.totalTrades} trades, ₹${result.summary.totalNetPnL} Net P&L (Date: ${dateFilter}, Confluence Mode: ${enableConfluenceMode}, CPR Exits: ${enableCPRExits})`);
-    res.json({ status: 'ok', ...result });
+    console.log(`✅ Waterfall Backtest: ${result.summary.totalTrades} trades, ₹${result.summary.totalNetPnL} Net P&L (${Object.keys(result.daySummary || {}).length} days, Filter: ${dateFilter})`);
+    res.json({ status: 'ok', syncState: waterfallSyncState, ...result });
   } catch (err) {
     console.error('Waterfall backtest error:', err.message);
     res.status(500).json({ error: err.message });
   }
 });
+
+// ─────────────────────────────────────────────
+// WATERFALL POST-MARKET AUTO-SYNC & MANUAL SYNC
+// ─────────────────────────────────────────────
+const waterfallSyncState = {
+  lastSyncAt: null,
+  lastReason: null,
+  lastSyncedDay: null,
+  latestAvailableDay: null,
+  totalDays: 0,
+  totalTrades: 0,
+  totalNetPnL: 0
+};
+
+function syncWaterfallPostMarket(reason = 'manual', includeToday = true) {
+  try {
+    if (liveEngine.session && Array.isArray(liveEngine.session.syncedBars) && liveEngine.session.syncedBars.length > 0) {
+      liveEngine.saveSessionSnapshot();
+    }
+    const res = runWaterfallBacktest({ dateFilter: 'AUTO', includeToday });
+    const days = Object.keys(res.daySummary || {}).sort();
+    const latestDay = days.length ? days[days.length - 1] : null;
+    waterfallSyncState.lastSyncAt = new Date().toISOString();
+    waterfallSyncState.lastReason = reason;
+    waterfallSyncState.lastSyncedDay = latestDay;
+    waterfallSyncState.latestAvailableDay = latestDay;
+    waterfallSyncState.totalDays = days.length;
+    waterfallSyncState.totalTrades = res.summary?.totalTrades || 0;
+    waterfallSyncState.totalNetPnL = res.summary?.totalNetPnL || 0;
+
+    console.log(`🔄 [WATERFALL SYNC] (${reason}) Synced ${days.length} trading days through ${latestDay}: ${waterfallSyncState.totalTrades} trades, Net ₹${waterfallSyncState.totalNetPnL}`);
+    broadcast('WATERFALL_DASHBOARD_SYNCED', { ...waterfallSyncState });
+    return { status: 'ok', ...waterfallSyncState };
+  } catch (err) {
+    console.error('⚠️ Waterfall sync error:', err.message);
+    return { status: 'error', error: err.message };
+  }
+}
+
+liveEngine.setPostMarketCloseHandler((dayKey, timeOnly) => {
+  syncWaterfallPostMarket(`market-close-${dayKey}-${timeOnly}`, true);
+});
+
+app.get('/api/waterfall/sync-status', (req, res) => {
+  res.json({ status: 'ok', ...waterfallSyncState });
+});
+
+app.post('/api/waterfall/sync', (req, res) => {
+  const result = syncWaterfallPostMarket('manual-ui', true);
+  res.json(result);
+});
+
+// Check once per minute after 15:30 IST (Mon-Fri) to auto-sync latest completed live day into Waterfall
+setInterval(() => {
+  try {
+    const now = new Date();
+    const istDayName = now.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Asia/Kolkata' });
+    if (istDayName === 'Sat' || istDayName === 'Sun') return;
+    const todayIst = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const hhmm = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false }).slice(0, 5);
+    if (hhmm < '15:31') return;
+    if (waterfallSyncState.lastSyncedDay === todayIst) return;
+
+    const dataDir = path.join(__dirname, '..', 'data');
+    const hasTodayData = fs.existsSync(path.join(dataDir, `live_session_${todayIst}.json`))
+      || fs.existsSync(path.join(dataDir, `live_webhooks_${todayIst}.jsonl`));
+    if (hasTodayData) {
+      syncWaterfallPostMarket(`scheduled-post-market-${todayIst}`, true);
+    }
+  } catch (e) { }
+}, 60000);
+
+// Warm initial Waterfall sync summary on boot
+setTimeout(() => {
+  const now = new Date();
+  const hhmm = now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false }).slice(0, 5);
+  syncWaterfallPostMarket('server-boot', hhmm >= '15:30');
+}, 1500);
 
 
 

@@ -1129,6 +1129,8 @@
         <span id="btnIcon">▶</span>
         <span id="btnLabel">Re-run</span>
       </button>
+      <button class="btn-export" id="btnSyncWaterfall" title="Sync latest live market data across all trading days into Waterfall Dashboard" style="border-color:rgba(56,189,248,0.45); color:#38bdf8;">🔄 Sync Latest</button>
+      <span id="syncStatusBadge" style="font-size:11px; color:var(--text-muted); padding:0 4px;"></span>
       <button class="btn-export" id="btnExportCSV">📥 Export CSV</button>
     </div>
 
@@ -1615,51 +1617,9 @@
 
     <div class="table-card">
       <div class="table-toolbar">
-        <div class="filter-group">
+        <div class="filter-group" id="dayFilterGroup">
           <span class="filter-label">Day:</span>
-          <button class="filter-btn active" data-filter="day" data-val="ALL">All Days (Oct 26 – Dec 7)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-10-26">Oct 26 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-10-27">Oct 27 (Tue)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-10-28">Oct 28 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-10-29">Oct 29 (Thu)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-10-30">Oct 30 (Fri)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-02">Nov 02 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-03">Nov 03 (Tue)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-04">Nov 04 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-05">Nov 05 (Thu)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-06">Nov 06 (Fri)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-09">Nov 09 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-11">Nov 11 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-12">Nov 12 (Thu)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-13">Nov 13 (Fri)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-16">Nov 16 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-17">Nov 17 (Tue)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-18">Nov 18 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-19">Nov 19 (Thu)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-20">Nov 20 (Fri)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-23">Nov 23 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-25">Nov 25 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-26">Nov 26 (Thu)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-27">Nov 27 (Fri)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-11-30">Nov 30 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-01">Dec 1 (Tue)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-02">Dec 2 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-03">Dec 3 (Thu)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-04">Dec 4 (Fri)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-07">Dec 7 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-08">Dec 8 (Tue)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-09">Dec 9 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-10">Dec 10 (Thu)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-11">Dec 11 (Fri)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-14">Dec 14 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-15">Dec 15 (Tue)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-16">Dec 16 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-17">Dec 17 (Thu)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-18">Dec 18 (Fri)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-21">Dec 21 (Mon)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-22">Dec 22 (Tue)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-23">Dec 23 (Wed)</button>
-          <button class="filter-btn" data-filter="day" data-val="2026-12-24">Dec 24 (Thu)</button>
+          <button class="filter-btn active" data-filter="day" data-val="ALL">All Days</button>
         </div>
 
         <div class="filter-group">
@@ -1950,7 +1910,7 @@
         const enableSpot200EMAGuard = document.getElementById('chkSpot200EMAGuard') ? document.getElementById('chkSpot200EMAGuard').checked : true;
         const stagnationNegWaitBars = (document.getElementById('chkStagnationNegWait') && document.getElementById('chkStagnationNegWait').checked) ? 2 : 0;
 
-        const res = await fetch(`/api/waterfall/run?dateFilter=2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18,2026-12-21,2026-12-22,2026-12-23,2026-12-24&lotSize=${lotSize}&commission=${commission}&slippage=${slippage}&entryStartTime=${encodeURIComponent(entryStartTime)}&entryEndTime=${encodeURIComponent(entryEndTime)}&strikeMode=${strikeMode}&targetPts=${targetPts}&fixedTarget=${encodeURIComponent(fixedTarget)}&enableDeadCatBounceGuard=${enableDeadCatBounceGuard}&requireHMBullish=${requireHMBullish}&exitOnHMBearish=${exitOnHMBearish}&enableNearCETrail=${enableNearCETrail}&ceNearThreshold=${ceNearThreshold}&filterInsideSellZone=${filterInsideSellZone}&enableSellZoneBreakout=${enableSellZoneBreakout}&breakoutExpiryBars=${breakoutExpiryBars}&enableBreakoutSL=${enableBreakoutSL}&filterInsideBuyZone=${filterInsideBuyZone}&requireHMExitConfirmation=${requireHMExitConfirmation}&enableCERejectionExit=${enableCERejectionExit}&ceRejectionDist=${ceRejectionDist}&entrySignalMode=${encodeURIComponent(entrySignalMode)}&enableRMIBounceEntry=${enableRMIBounceEntry}&enableCEBounceEntry=${enableCEBounceEntry}&enableCEFloorSL=${enableCEFloorSL}&enableRMIFloorExit=${enableRMIFloorExit}&enableRMIRejectionExit=${enableRMIRejectionExit}&enableConfluenceMode=${enableConfluenceMode}&maxZoneWidth=${maxZoneWidth}&zoneRetracementPct=${zoneRetracementPct}&stagnationBars=${stagnationBars}&stagnationNegWaitBars=${stagnationNegWaitBars}&enableCPRExits=${enableCPRExits}&enableHMVolExit=${enableHMVolExit}&filterFalseRejections=${filterFalseRejections}&enableStrictBull=${enableStrictBull}&enableStrictBear=${enableStrictBear}&enableHammerContinuation=${enableHammerContinuation}&enableCELineBounce=false&enableCandleBTrendBreakout=${enableCandleBTrendBreakout}&maxCandleBTrendSLDist=20&enableCELineWickBreakout=${enableCELineWickBreakout}&maxCELineWickBreakoutSLDist=45&enableNifty9EMAAlignment=${enableNifty9EMAAlignment}&enableCounterBreakoutExit=${enableCounterBreakoutExit}&enableFailedBreakout3ChartExit=${enableFailedBreakout3ChartExit}&enableCandleBRMIReclaim=${enableCandleBRMIReclaim}&enableRMISupportHold=${enableRMISupportHold}&rmiSupportHoldThreshold=10&enableCrossStrikeInflection=${enableCrossStrikeInflection}&enableCPRResistanceFilter=${enableCPRResistanceFilter}&enableCPRR1Breakout=${enableCPRR1Breakout}&enableSpotCPRConflictFilter=${enableSpotCPRConflictFilter}&enableBounceExhaustionFilter=${enableBounceExhaustionFilter}&enableCPRReversalEntry=${enableCPRReversalEntry}&enableDualCeilingFilter=${enableDualCeilingFilter}&enablePivotRetracementQueue=${enablePivotRetracementQueue}&enableRMIReclaimEntry=${enableRMIReclaimEntry}&enableMacroRegimeInflection=${enableMacroRegimeInflection}&enableDailyCircuitBreaker=${enableDailyCircuitBreaker}&enableCPRSqueezeGuard=${enableCPRSqueezeGuard}&enableUnifiedReclaim=${enableUnifiedReclaim}&enableCERejection200EMABounce=${enableCERejection200EMABounce}&enableMilestoneTrailingSL=${enableMilestoneTrailingSL}&enableHighRunnerFloor=${enableHighRunnerFloor}&enableBuyZoneBounce=${enableBuyZoneBounce}&enableBuyZone9EMAReclaim=${enableBuyZone9EMAReclaim}&enableCESpringboard=${enableCESpringboard}&enableSpot200EMAGuard=${enableSpot200EMAGuard}&macroInflectionMaxRisk=20&macroInflectionRRFactor=4&maxCEBounceSLDist=15&sellZoneMinWick=4`);
+        const res = await fetch(`/api/waterfall/run?dateFilter=AUTO&includeToday=true&lotSize=${lotSize}&commission=${commission}&slippage=${slippage}&entryStartTime=${encodeURIComponent(entryStartTime)}&entryEndTime=${encodeURIComponent(entryEndTime)}&strikeMode=${strikeMode}&targetPts=${targetPts}&fixedTarget=${encodeURIComponent(fixedTarget)}&enableDeadCatBounceGuard=${enableDeadCatBounceGuard}&requireHMBullish=${requireHMBullish}&exitOnHMBearish=${exitOnHMBearish}&enableNearCETrail=${enableNearCETrail}&ceNearThreshold=${ceNearThreshold}&filterInsideSellZone=${filterInsideSellZone}&enableSellZoneBreakout=${enableSellZoneBreakout}&breakoutExpiryBars=${breakoutExpiryBars}&enableBreakoutSL=${enableBreakoutSL}&filterInsideBuyZone=${filterInsideBuyZone}&requireHMExitConfirmation=${requireHMExitConfirmation}&enableCERejectionExit=${enableCERejectionExit}&ceRejectionDist=${ceRejectionDist}&entrySignalMode=${encodeURIComponent(entrySignalMode)}&enableRMIBounceEntry=${enableRMIBounceEntry}&enableCEBounceEntry=${enableCEBounceEntry}&enableCEFloorSL=${enableCEFloorSL}&enableRMIFloorExit=${enableRMIFloorExit}&enableRMIRejectionExit=${enableRMIRejectionExit}&enableConfluenceMode=${enableConfluenceMode}&maxZoneWidth=${maxZoneWidth}&zoneRetracementPct=${zoneRetracementPct}&stagnationBars=${stagnationBars}&stagnationNegWaitBars=${stagnationNegWaitBars}&enableCPRExits=${enableCPRExits}&enableHMVolExit=${enableHMVolExit}&filterFalseRejections=${filterFalseRejections}&enableStrictBull=${enableStrictBull}&enableStrictBear=${enableStrictBear}&enableHammerContinuation=${enableHammerContinuation}&enableCELineBounce=false&enableCandleBTrendBreakout=${enableCandleBTrendBreakout}&maxCandleBTrendSLDist=20&enableCELineWickBreakout=${enableCELineWickBreakout}&maxCELineWickBreakoutSLDist=45&enableNifty9EMAAlignment=${enableNifty9EMAAlignment}&enableCounterBreakoutExit=${enableCounterBreakoutExit}&enableFailedBreakout3ChartExit=${enableFailedBreakout3ChartExit}&enableCandleBRMIReclaim=${enableCandleBRMIReclaim}&enableRMISupportHold=${enableRMISupportHold}&rmiSupportHoldThreshold=10&enableCrossStrikeInflection=${enableCrossStrikeInflection}&enableCPRResistanceFilter=${enableCPRResistanceFilter}&enableCPRR1Breakout=${enableCPRR1Breakout}&enableSpotCPRConflictFilter=${enableSpotCPRConflictFilter}&enableBounceExhaustionFilter=${enableBounceExhaustionFilter}&enableCPRReversalEntry=${enableCPRReversalEntry}&enableDualCeilingFilter=${enableDualCeilingFilter}&enablePivotRetracementQueue=${enablePivotRetracementQueue}&enableRMIReclaimEntry=${enableRMIReclaimEntry}&enableMacroRegimeInflection=${enableMacroRegimeInflection}&enableDailyCircuitBreaker=${enableDailyCircuitBreaker}&enableCPRSqueezeGuard=${enableCPRSqueezeGuard}&enableUnifiedReclaim=${enableUnifiedReclaim}&enableCERejection200EMABounce=${enableCERejection200EMABounce}&enableMilestoneTrailingSL=${enableMilestoneTrailingSL}&enableHighRunnerFloor=${enableHighRunnerFloor}&enableBuyZoneBounce=${enableBuyZoneBounce}&enableBuyZone9EMAReclaim=${enableBuyZone9EMAReclaim}&enableCESpringboard=${enableCESpringboard}&enableSpot200EMAGuard=${enableSpot200EMAGuard}&macroInflectionMaxRisk=20&macroInflectionRRFactor=4&maxCEBounceSLDist=15&sellZoneMinWick=4`);
         const data = await res.json();
 
         if (data.status !== 'ok') {
@@ -1959,6 +1919,8 @@
         }
 
         currentData = data;
+        renderDayFilterButtons(data.daySummary || {});
+        if (data.syncState) updateSyncBadge(data.syncState);
         renderDashboard(data);
       } catch (e) {
         console.error('Fetch error:', e);
@@ -1968,6 +1930,38 @@
         btnLabel.textContent = 'Re-run';
         btn.disabled = false;
       }
+    }
+
+    function renderDayFilterButtons(daySummary) {
+      const grp = document.getElementById('dayFilterGroup');
+      if (!grp || !daySummary) return;
+      const days = Object.keys(daySummary).sort();
+      if (!days.length) return;
+      if (filterDay !== 'ALL' && !daySummary[filterDay]) filterDay = 'ALL';
+
+      const fmtShort = (dStr) => {
+        const dt = new Date(dStr + 'T09:15:00+05:30');
+        const mon = dt.toLocaleDateString('en-US', { month: 'short', timeZone: 'Asia/Kolkata' });
+        const dayNum = parseInt(dStr.slice(8, 10), 10);
+        const wk = dt.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Asia/Kolkata' });
+        return `${mon} ${dayNum} (${wk})`;
+      };
+      const firstMon = new Date(days[0] + 'T09:15:00+05:30').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' });
+      const lastMon = new Date(days[days.length - 1] + 'T09:15:00+05:30').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'Asia/Kolkata' });
+
+      let html = `<span class="filter-label">Day:</span>`;
+      html += `<button class="filter-btn ${filterDay === 'ALL' ? 'active' : ''}" data-filter="day" data-val="ALL">All ${days.length} Days (${firstMon} – ${lastMon})</button>`;
+      for (const d of days) {
+        html += `<button class="filter-btn ${filterDay === d ? 'active' : ''}" data-filter="day" data-val="${d}">${fmtShort(d)}</button>`;
+      }
+      grp.innerHTML = html;
+    }
+
+    function updateSyncBadge(syncState) {
+      const el = document.getElementById('syncStatusBadge');
+      if (!el || !syncState || !syncState.latestAvailableDay) return;
+      const dt = syncState.lastSyncAt ? new Date(syncState.lastSyncAt).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' }) : '';
+      el.textContent = `Synced thru ${syncState.latestAvailableDay} (${syncState.totalDays || 0}d${dt ? ` @ ${dt}` : ''})`;
     }
 
     // Render All Elements
@@ -2749,18 +2743,40 @@
       // Run Button
       document.getElementById('btnRunBacktest').addEventListener('click', fetchBacktest);
 
+      // Sync Latest Button (re-scans & syncs post-market live days into Waterfall)
+      const btnSync = document.getElementById('btnSyncWaterfall');
+      if (btnSync) {
+        btnSync.addEventListener('click', async () => {
+          btnSync.disabled = true;
+          const prevTxt = btnSync.textContent;
+          btnSync.textContent = '🔄 Syncing...';
+          try {
+            const sRes = await fetch('/api/waterfall/sync', { method: 'POST' });
+            const sData = await sRes.json();
+            if (sData.status === 'ok') updateSyncBadge(sData);
+            await fetchBacktest();
+          } catch (e) {
+            console.error('Sync failed:', e);
+          } finally {
+            btnSync.textContent = prevTxt;
+            btnSync.disabled = false;
+          }
+        });
+      }
+
       // Export Button
       document.getElementById('btnExportCSV').addEventListener('click', exportToCSV);
 
-      // Filter Buttons
-      document.querySelectorAll('.filter-btn').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          const type = e.target.dataset.filter;
-          const val = e.target.dataset.val;
+      // Filter Buttons (delegated so dynamically added day buttons work seamlessly)
+      document.querySelectorAll('.filter-group').forEach(grp => {
+        grp.addEventListener('click', (e) => {
+          const btn = e.target.closest('.filter-btn');
+          if (!btn || !grp.contains(btn)) return;
+          const type = btn.dataset.filter;
+          const val = btn.dataset.val;
 
-          // Toggle active class in group
-          e.target.parentElement.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-          e.target.classList.add('active');
+          grp.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
 
           if (type === 'day') filterDay = val;
           if (type === 'side') filterSide = val;
@@ -2998,6 +3014,21 @@
 
       // Initial load
       fetchBacktest();
+
+      // Auto-refresh Waterfall Dashboard when server finishes post-market sync (15:30+ IST)
+      try {
+        const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const wfWs = new WebSocket(`${wsProto}//${location.host}`);
+        wfWs.onmessage = (ev) => {
+          try {
+            const msg = JSON.parse(ev.data);
+            if (msg.type === 'WATERFALL_DASHBOARD_SYNCED') {
+              updateSyncBadge(msg.data);
+              fetchBacktest();
+            }
+          } catch (e) { }
+        };
+      } catch (e) { }
     });
   </script>
 </body>

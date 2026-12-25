@@ -132,6 +132,7 @@ function loadWebhookBarsForDay(dataDir, dayKey) {
     if (isNaN(close)) continue;
 
     maps[role].set(timeOnly, {
+      symbol: p.symbol || null,
       time: `${barDay}T${timeOnly}:00+05:30`,
       open: parseFloat(p.open) || close,
       high: parseFloat(p.high) || close,
@@ -162,8 +163,66 @@ function loadWebhookBarsForDay(dataDir, dayKey) {
     });
   }
 
+  let ceSymbol = null;
+  let peSymbol = null;
+  for (const r of maps.CE.values()) { if (r.symbol) { ceSymbol = r.symbol; break; } }
+  for (const r of maps.PE.values()) { if (r.symbol) { peSymbol = r.symbol; break; } }
+
+  // Fallback / gap-fill from live_session_<dayKey>.json syncedBars only for newly auto-discovered post-Dec-24 days
+  const sessionPath = path.join(dataDir, `live_session_${dayKey}.json`);
+  if (dayKey > '2026-12-24' && fs.existsSync(sessionPath)) {
+    try {
+      const sess = JSON.parse(fs.readFileSync(sessionPath, 'utf8'));
+      if (!ceSymbol && sess.currentCEFile) ceSymbol = sess.currentCEFile;
+      if (!peSymbol && sess.currentPEFile) peSymbol = sess.currentPEFile;
+      for (const b of (sess.syncedBars || [])) {
+        const timeOnly = b.time;
+        if (!timeOnly) continue;
+        const mapLeg = (role, src) => {
+          if (!src || maps[role].has(timeOnly)) return;
+          const close = parseFloat(src.close);
+          if (isNaN(close)) return;
+          if (role === 'CE' && !ceSymbol && src.symbol) ceSymbol = src.symbol;
+          if (role === 'PE' && !peSymbol && src.symbol) peSymbol = src.symbol;
+          maps[role].set(timeOnly, {
+            time: `${dayKey}T${timeOnly}:00+05:30`,
+            open: parseFloat(src.open) || close,
+            high: parseFloat(src.high) || close,
+            low: parseFloat(src.low) || close,
+            close,
+            longSignal: parseInt(src.longSignal, 10) === 1 ? 1 : 0,
+            shortSignal: parseInt(src.shortSignal, 10) === 1 ? 1 : 0,
+            ema9: src.ema9 != null ? parseFloat(src.ema9) : null,
+            ema20: src.ema20 != null ? parseFloat(src.ema20) : null,
+            emaBuyHM: parseInt(src.emaBuyHM, 10) === 1 ? 1 : 0,
+            vwap: src.vwap != null ? parseFloat(src.vwap) : null,
+            rsi: src.rsi != null ? parseFloat(src.rsi) : null,
+            volStrength: src.volStrength != null ? parseFloat(src.volStrength) : null,
+            priceStrength: src.priceStrength != null ? parseFloat(src.priceStrength) : null,
+            longStop: src.longStop != null ? parseFloat(src.longStop) : null,
+            shortStop: src.shortStop != null ? parseFloat(src.shortStop) : null,
+            rmiCenter: src.rmiCenter != null ? parseFloat(src.rmiCenter) : null,
+            pp: src.pp != null ? parseFloat(src.pp) : null,
+            cr: src.cr != null ? parseFloat(src.cr) : null,
+            cs: src.cs != null ? parseFloat(src.cs) : null,
+            r1: src.r1 != null ? parseFloat(src.r1) : null,
+            r3: src.r3 != null ? parseFloat(src.r3) : null,
+            s1: src.s1 != null ? parseFloat(src.s1) : null,
+            s3: src.s3 != null ? parseFloat(src.s3) : null,
+            ema200: src.ema200 != null ? parseFloat(src.ema200) : null,
+            day: dayKey,
+            timeOnly
+          });
+        };
+        mapLeg('SPOT', b.spot);
+        mapLeg('CE', b.ce);
+        mapLeg('PE', b.pe);
+      }
+    } catch (e) { }
+  }
+
   const toSorted = (m) => Array.from(m.values()).sort((a, b) => (a.time > b.time ? 1 : -1));
-  return { SPOT: toSorted(maps.SPOT), CE: toSorted(maps.CE), PE: toSorted(maps.PE) };
+  return { SPOT: toSorted(maps.SPOT), CE: toSorted(maps.CE), PE: toSorted(maps.PE), ceSymbol, peSymbol };
 }
 
 /**
@@ -1391,8 +1450,9 @@ function runWaterfallBacktest(options = {}) {
   const enableSpot200EMAGuard = options.enableSpot200EMAGuard !== undefined ? (options.enableSpot200EMAGuard === true || options.enableSpot200EMAGuard === 'true') : true;
   const fixedTarget = (options.fixedTarget !== undefined && options.fixedTarget !== '' && !isNaN(parseFloat(options.fixedTarget))) ? parseFloat(options.fixedTarget) : null;
 
-  const DEFAULT_DATE_FILTER = '2026-10-26,2026-10-27,2026-10-28,2026-10-29,2026-10-30,2026-11-02,2026-11-03,2026-11-04,2026-11-05,2026-11-06,2026-11-09,2026-11-11,2026-11-12,2026-11-13,2026-11-16,2026-11-17,2026-11-18,2026-11-19,2026-11-20,2026-11-23,2026-11-25,2026-11-26,2026-11-27,2026-11-30,2026-12-01,2026-12-02,2026-12-03,2026-12-04,2026-12-07,2026-12-08,2026-12-09,2026-12-10,2026-12-11,2026-12-14,2026-12-15,2026-12-16,2026-12-17,2026-12-18,2026-12-21,2026-12-22,2026-12-23,2026-12-24';
-  const dateFilter = options.dateFilter !== undefined ? options.dateFilter : DEFAULT_DATE_FILTER;
+  const WATERFALL_START_DAY = '2026-10-26';
+  const dateFilter = options.dateFilter !== undefined ? options.dateFilter : 'AUTO';
+  const includeToday = options.includeToday === true || options.includeToday === 'true';
   let assignments = options.assignments;
   if (!assignments) {
     assignments = (strikeMode === 'all' || strikeMode === 'multi') ? { ...MULTI_STRIKE_ASSIGNMENTS } : { ...SINGLE_PRIMARY_ASSIGNMENTS };
@@ -1414,7 +1474,12 @@ function runWaterfallBacktest(options = {}) {
     return parsed;
   }
 
-  // Auto-discover any new days present in Nifty CSV and Chartsdata (for tomorrow and future live data)
+  // Auto-discover any new days present in Nifty CSV/Chartsdata AND in data/live_session_*.json or data/live_webhooks_*.jsonl
+  const nowIstDate = new Date();
+  const todayIstKey = nowIstDate.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const nowIstHHMM = nowIstDate.toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour12: false }).slice(0, 5);
+  const marketClosedToday = nowIstHHMM >= '15:30';
+
   try {
     const niftyFile = resolveNiftyPath(chartsDir);
     if (fs.existsSync(niftyFile)) {
@@ -1442,10 +1507,79 @@ function runWaterfallBacktest(options = {}) {
         }
       }
     }
+
+    const dataDir = path.join(chartsDir, '..', 'data');
+    if (fs.existsSync(dataDir)) {
+      const discoveredDayKeys = new Set();
+      for (const fname of fs.readdirSync(dataDir)) {
+        const mSess = fname.match(/^live_session_(\d{4}-\d{2}-\d{2})\.json$/);
+        if (mSess) discoveredDayKeys.add(mSess[1]);
+        const mWh = fname.match(/^live_webhooks_(\d{4}-\d{2}-\d{2})\.jsonl$/);
+        if (mWh) discoveredDayKeys.add(mWh[1]);
+      }
+      for (const dayKey of Array.from(discoveredDayKeys).sort()) {
+        if (dayKey < WATERFALL_START_DAY) continue;
+        if (assignments[dayKey]) continue;
+
+        const sessPath = path.join(dataDir, `live_session_${dayKey}.json`);
+        let sessData = null;
+        if (fs.existsSync(sessPath)) {
+          try { sessData = JSON.parse(fs.readFileSync(sessPath, 'utf8')); } catch (e) { }
+        }
+        const whBars = loadWebhookBarsForDay(dataDir, dayKey);
+        const hasBars = (sessData?.syncedBars?.length > 0) || (whBars.SPOT.length > 0 && (whBars.CE.length > 0 || whBars.PE.length > 0));
+        if (!hasBars) continue;
+
+        // If today is still in active market hours (< 15:30 IST), wait for close bar (15:27+) or post-market unless explicitly included
+        const lastBarTime = sessData?.syncedBars?.[sessData.syncedBars.length - 1]?.time
+          || whBars.SPOT?.[whBars.SPOT.length - 1]?.timeOnly
+          || '';
+        if (dayKey === todayIstKey && !includeToday && !marketClosedToday && lastBarTime < '15:27') {
+          continue;
+        }
+
+        const spotOpen = sessData?.syncedBars?.find(b => b.spot?.open)?.spot?.open
+          || whBars.SPOT?.[0]?.open
+          || sessData?.lastSpotPrice
+          || 0;
+        const refStrike = spotOpen ? Math.round(spotOpen / 100) * 100 : 0;
+        const dt = new Date(dayKey + 'T09:15:00+05:30');
+        const dayLabel = sessData?.dayLabel || dt.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: '2-digit' });
+        const ceLabel = sessData?.currentCEFile || whBars.ceSymbol || (refStrike ? `${refStrike - 200} CE` : 'NIFTY CE');
+        const peLabel = sessData?.currentPEFile || whBars.peSymbol || (refStrike ? `${refStrike + 200} PE` : 'NIFTY PE');
+        assignments[dayKey] = {
+          dayLabel,
+          niftyOpen: spotOpen,
+          refStrike,
+          CE: [ceLabel],
+          PE: [peLabel]
+        };
+      }
+    }
   } catch (e) {
     console.warn('Auto-discovery error:', e.message);
   }
-  if (dateFilter && dateFilter !== 'ALL') {
+
+  if (!dateFilter || dateFilter === 'AUTO' || dateFilter === 'ALL') {
+    const ordered = {};
+    for (const d of Object.keys(assignments).sort()) {
+      if (d < WATERFALL_START_DAY) continue;
+      if (d === todayIstKey && !includeToday && !marketClosedToday) {
+        const sessPath = path.join(chartsDir, '..', 'data', `live_session_${d}.json`);
+        let hasClose = false;
+        if (fs.existsSync(sessPath)) {
+          try {
+            const s = JSON.parse(fs.readFileSync(sessPath, 'utf8'));
+            const lastT = s?.syncedBars?.[s.syncedBars.length - 1]?.time || '';
+            if (lastT >= '15:27') hasClose = true;
+          } catch (e) { }
+        }
+        if (!hasClose) continue;
+      }
+      ordered[d] = assignments[d];
+    }
+    assignments = ordered;
+  } else {
     const filterDays = dateFilter.split(',').map(s => s.trim());
     const filtered = {};
     for (const d of filterDays) {

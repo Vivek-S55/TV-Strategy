@@ -18,6 +18,7 @@ class LiveWaterfallEngine {
   constructor(options = {}) {
     this.options = rules.normalizeOptions(options);
     this.broadcastFn = null; // Injected WebSocket broadcast function
+    this.onPostMarketCloseFn = null; // Post-market auto-sync callback (at 15:27+ bar)
     this.resetSession(false); // initialize memory without wiping disk
     this.loadSessionFromDisk(); // hydrate existing session from disk if available
   }
@@ -139,6 +140,10 @@ class LiveWaterfallEngine {
 
   setBroadcaster(fn) {
     this.broadcastFn = fn;
+  }
+
+  setPostMarketCloseHandler(fn) {
+    this.onPostMarketCloseFn = fn;
   }
 
   saveRawAlert(rawPayload) {
@@ -698,6 +703,17 @@ class LiveWaterfallEngine {
       summary: this.getLiveSummary()
     });
     this.saveSessionSnapshot();
+
+    if (timeOnly >= '15:27' && !this.session._postMarketNotified) {
+      this.session._postMarketNotified = true;
+      if (typeof this.onPostMarketCloseFn === 'function') {
+        try {
+          this.onPostMarketCloseFn(this.session.dayKey, timeOnly);
+        } catch (e) {
+          console.warn('⚠️ Post-market sync hook error:', e.message);
+        }
+      }
+    }
   }
 
   /**
@@ -1083,6 +1099,17 @@ class LiveWaterfallEngine {
     });
 
     this.saveSessionSnapshot();
+
+    if (timeOnly >= '15:27' && !this.session._postMarketNotified) {
+      this.session._postMarketNotified = true;
+      if (typeof this.onPostMarketCloseFn === 'function') {
+        try {
+          this.onPostMarketCloseFn(this.session.dayKey, timeOnly);
+        } catch (e) {
+          console.warn('⚠️ Post-market sync hook error:', e.message);
+        }
+      }
+    }
   }
 
   /**

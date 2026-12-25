@@ -2,6 +2,11 @@
   "status": "ok",
   "dayKey": "2026-12-24",
   "dayLabel": "Thursday, Dec 24",
+  "currentCEFile": "NIFTY261229C25300",
+  "currentPEFile": "NIFTY261229P25700",
+  "lastSpotPrice": 25263.65,
+  "lastCEPrice": 94.05,
+  "lastPEPrice": 431.9,
   "cockpit": {
     "lastSyncTime": "15:42",
     "spot": {
@@ -152,6 +157,59 @@
     "candleBAlignment": null,
     "sellZoneBreakout": null,
     "ceLineBreakout": null
+  },
+  "zones": {
+    "buyZones": {
+      "CE": null,
+      "PE": null
+    },
+    "sellZones": {
+      "CE": null,
+      "PE": null
+    }
+  },
+  "strategyState": {
+    "buyZones": {
+      "CE": null,
+      "PE": null
+    },
+    "sellZones": {
+      "CE": null,
+      "PE": null
+    },
+    "justExitedReason": null,
+    "justExitedSide": null,
+    "justExitedNetPnL": null,
+    "dailyConsecutiveLosses": 0,
+    "dailyLosses": 0,
+    "dayHigh": null,
+    "dayLow": null,
+    "lastCETouchIndex": {
+      "CE": -999,
+      "PE": -999
+    },
+    "last200EMAReject": null
+  },
+  "alertedWatchKeys": [],
+  "dailyProfitMilestones": {
+    "pts100": {
+      "reached": false,
+      "emitted": false,
+      "time": null,
+      "points": null,
+      "closedPoints": null,
+      "openPoints": null,
+      "netPnL": null
+    },
+    "pts150": {
+      "reached": false,
+      "emitted": false,
+      "time": null,
+      "points": null,
+      "closedPoints": null,
+      "openPoints": null,
+      "netPnL": null
+    }
   },
   "armedWatches": [],
   "executedTrades": [

@@ -112,7 +112,7 @@ class TelegramNotifier {
     const slModeLine = slVal == null
       ? `• <b>SL Mode:</b> Structural Exit Alerts (no fixed SL)\n`
       : (trade.is3ChartAligned
-          ? `• <b>SL Mode:</b> ⏳ <b>18m Incubation Cushion</b> (Place Hard SL <b>${stopLoss}</b> when +18m alert arrives)\n`
+          ? `• <b>SL Mode:</b> ⏳ <b>18m Incubation Cushion</b> (Close guard @ Signal Low; Hard Kite SL <b>${stopLoss}</b> after +18m)\n`
           : `• <b>SL Mode:</b> 🛡️ <b>Active Immediately</b> — Set Kite SL @ <b>${stopLoss}</b> NOW\n`);
     const rawTime = String(trade.entryTime || '');
     const time = rawTime.includes('T') ? rawTime.substring(11, 16) : (rawTime.slice(0, 5) || '—');

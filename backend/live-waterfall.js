@@ -813,13 +813,21 @@ class LiveWaterfallEngine {
 
     // Detect state changes and emit real-time WebSocket events:
     const newActiveTrade = this.session.state.activeTrade;
+    const isSameActiveTrade = !!(
+      priorActiveTrade &&
+      newActiveTrade &&
+      priorActiveTrade.side === newActiveTrade.side &&
+      priorActiveTrade.entryTime === newActiveTrade.entryTime &&
+      priorActiveTrade.entryIndex === newActiveTrade.entryIndex
+    );
+    const hasNewEntry = !!(newActiveTrade && !isSameActiveTrade);
     const newExecutedCount = this.session.state.executedTrades.length;
     const newSkippedCount = this.session.state.skippedTrades.length;
     const armedWatches = this.extractArmedWatches(this.session.state, i, timeOnly);
     const newlyArmedWatches = armedWatches.filter(w => !priorWatchKeys.has(w.watchKey) && !this.session._alertedWatchKeys.has(w.watchKey));
     for (const w of newlyArmedWatches) this.session._alertedWatchKeys.add(w.watchKey);
 
-    if (!priorActiveTrade && newActiveTrade && timing) {
+    if (hasNewEntry && timing) {
       newActiveTrade.captureDelaySec = captureDelaySec;
       newActiveTrade.captureTiming = timing;
     }
@@ -852,13 +860,13 @@ class LiveWaterfallEngine {
       console.log(`\n🚪 [TRADE EXIT] ${executedTrade.side} ${executedTrade.strike} Exited @ ₹${executedTrade.exitPrice.toFixed(2)} | Net P&L: ₹${executedTrade.netPnL.toFixed(2)} (${executedTrade.grossPoints.toFixed(2)} pts) | Reason: ${executedTrade.exitReason}`);
       this.emit('WATERFALL_TRADE_EXIT', {
         trade: executedTrade,
-        activeTrade: null,
+        activeTrade: hasNewEntry ? newActiveTrade : null,
         sessionStats: this.getLiveSummary()
       });
       telegramNotifier.sendTradeExit(executedTrade, this.getLiveSummary()).catch(e => console.warn('Telegram exit err:', e.message));
     }
-    // 2. Trade Entered
-    else if (!priorActiveTrade && newActiveTrade) {
+    // 2. Trade Entered (also handles same-bar flip exits -> immediate re-entry)
+    if (hasNewEntry) {
       const cushionBars = this.options.alignmentCushionBars || 6;
       const slBuf = this.options.slBuffer !== undefined ? this.options.slBuffer : 2.50;
       const effSL = newActiveTrade.stopLoss != null
@@ -881,12 +889,13 @@ class LiveWaterfallEngine {
           ? `18m Incubation Cushion (${cushionBars} bars) — Hard SL ₹${(effSL ?? newActiveTrade.stopLoss ?? 0).toFixed(2)} after +18m`
           : 'Initial Hard SL (Active Immediately)'
       }];
-      executedTrade = newActiveTrade;
-      barStatus = 'EXECUTED';
+      if (!executedTrade) executedTrade = newActiveTrade;
+      if (barStatus === 'SCANNING') barStatus = 'EXECUTED';
       const slTag = newActiveTrade.is3ChartAligned
         ? `SL (18m Cushion): ₹${(effSL ?? newActiveTrade.stopLoss ?? 0).toFixed(2)}`
         : `SL: ₹${(effSL ?? newActiveTrade.stopLoss ?? 0).toFixed(2)}`;
-      barDecision = `✓ Entered ${newActiveTrade.side} ${newActiveTrade.strike} @ ₹${newActiveTrade.entryPrice.toFixed(2)} | ${slTag} | Setup: ${newActiveTrade.reasonShort || newActiveTrade.setupName}`;
+      const entryDecision = `✓ Entered ${newActiveTrade.side} ${newActiveTrade.strike} @ ₹${newActiveTrade.entryPrice.toFixed(2)} | ${slTag} | Setup: ${newActiveTrade.reasonShort || newActiveTrade.setupName}`;
+      barDecision = barDecision ? `${barDecision} | ${entryDecision}` : entryDecision;
       console.log(`\n🎯 [TRADE ENTRY] ${newActiveTrade.side} ${newActiveTrade.strike} Entered @ ₹${newActiveTrade.entryPrice.toFixed(2)} | ${slTag} | Setup: ${newActiveTrade.reasonShort}`);
       this.emit('WATERFALL_TRADE_OPEN', {
         trade: newActiveTrade,
@@ -895,7 +904,7 @@ class LiveWaterfallEngine {
       telegramNotifier.sendTradeOpen(newActiveTrade).catch(e => console.warn('Telegram open err:', e.message));
     }
     // 3. Position Active (Holding)
-    else if (newActiveTrade) {
+    else if (isSameActiveTrade) {
       barStatus = 'IN_POSITION';
       const optBar = newActiveTrade.side === 'CE' ? barCE : barPE;
       const curLtp = optBar ? optBar.close : (newActiveTrade.lastPrice || newActiveTrade.entryPrice);
@@ -986,8 +995,8 @@ class LiveWaterfallEngine {
       telegramNotifier.sendArmedWatch(newlyArmedWatches, timeOnly, this.session.dayLabel).catch(e => console.warn('Telegram Armed Watch err:', e.message));
     }
 
-    // Stop Loss / Trailing Updated (ratchet-up only; never emit wider SL or SL below locked trailing floor)
-    if (priorActiveTrade && newActiveTrade && priorActiveTrade.stopLoss !== newActiveTrade.stopLoss) {
+    // Stop Loss / Trailing Updated (ratchet-up only; never emit wider SL or SL below locked trailing floor, and never across different trades)
+    if (isSameActiveTrade && priorActiveTrade.stopLoss !== newActiveTrade.stopLoss) {
       const slBuf = this.options.slBuffer !== undefined ? this.options.slBuffer : 2.50;
       const effNewSL = newActiveTrade.stopLoss != null
         ? (newActiveTrade.invalidationLevel ? newActiveTrade.stopLoss : Math.round((newActiveTrade.stopLoss - slBuf) * 20) / 20)
@@ -1019,7 +1028,7 @@ class LiveWaterfallEngine {
         telegramNotifier.sendSLUpdate(newActiveTrade, oldSL, effNewSL).catch(e => console.warn('Telegram SL err:', e.message));
       }
     }
-    if (priorActiveTrade && newActiveTrade && newActiveTrade.trailingFloor != null && priorActiveTrade.trailingFloor !== newActiveTrade.trailingFloor) {
+    if (isSameActiveTrade && newActiveTrade.trailingFloor != null && priorActiveTrade.trailingFloor !== newActiveTrade.trailingFloor) {
       const floorPts = newActiveTrade.trailingFloorPts ?? Math.round((newActiveTrade.trailingFloor - newActiveTrade.entryPrice) * 10) / 10;
       const oldFloor = priorActiveTrade.trailingFloor ?? priorActiveTrade.stopLoss;
       if (!Array.isArray(newActiveTrade.slHistory)) newActiveTrade.slHistory = [];
@@ -1410,7 +1419,7 @@ class LiveWaterfallEngine {
     if (sz && sz.active && (sz.expireIndex == null || curIdx < sz.expireIndex)) {
       const label = sz.trapKind === 'SHORT_STOP' ? 'Setup 18B CE Short Stop Breakout' : 'Setup 18 Sell Zone Breakout';
       watches.push({
-        watchKey: `SZ:${sz.side}:${sz.signalIndex}:${sz.ceiling}`,
+        watchKey: `SZ:${sz.side}:${sz.ceiling != null ? Number(sz.ceiling).toFixed(2) : sz.signalIndex}`,
         setup: label,
         side: sz.side,
         strike: strikeLabel(sz.file, sz.side),

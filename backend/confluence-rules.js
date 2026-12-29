@@ -89,6 +89,7 @@ function normalizeOptions(options = {}) {
     enableHighRunnerFloor: options.enableHighRunnerFloor !== undefined ? (options.enableHighRunnerFloor === true || options.enableHighRunnerFloor === 'true') : true,
     enableBuyZoneBounce: options.enableBuyZoneBounce !== undefined ? (options.enableBuyZoneBounce === true || options.enableBuyZoneBounce === 'true') : true,
     enableBuyZone9EMAReclaim: options.enableBuyZone9EMAReclaim !== undefined ? (options.enableBuyZone9EMAReclaim === true || options.enableBuyZone9EMAReclaim === 'true') : true,
+    enable9EMAS1R1Flip: options.enable9EMAS1R1Flip !== undefined ? (options.enable9EMAS1R1Flip === true || options.enable9EMAS1R1Flip === 'true') : true,
     filterBuySignalUpperWick: options.filterBuySignalUpperWick !== undefined ? (options.filterBuySignalUpperWick === true || options.filterBuySignalUpperWick === 'true') : true,
     enableAfternoonBelow200EMAGuard: options.enableAfternoonBelow200EMAGuard !== undefined ? (options.enableAfternoonBelow200EMAGuard === true || options.enableAfternoonBelow200EMAGuard === 'true') : true,
     enableAfternoonClimaxCap: options.enableAfternoonClimaxCap !== undefined ? (options.enableAfternoonClimaxCap === true || options.enableAfternoonClimaxCap === 'true') : true,
@@ -101,6 +102,7 @@ function normalizeOptions(options = {}) {
     buyZoneBounceMaxBelow9EMA: options.buyZoneBounceMaxBelow9EMA !== undefined ? parseFloat(options.buyZoneBounceMaxBelow9EMA) : 10.0,
     enableSellZoneBreakout: options.enableSellZoneBreakout !== undefined ? (options.enableSellZoneBreakout === true || options.enableSellZoneBreakout === 'true') : true,
     sellZoneBreakoutExpiryBars: options.sellZoneBreakoutExpiryBars !== undefined ? parseInt(options.sellZoneBreakoutExpiryBars, 10) : 4,
+    enableSetup18SpotVWAPGuard: options.enableSetup18SpotVWAPGuard !== undefined ? (options.enableSetup18SpotVWAPGuard === true || options.enableSetup18SpotVWAPGuard === 'true') : true,
     enable3ChartLiveConfluence: options.enable3ChartLiveConfluence !== undefined ? (options.enable3ChartLiveConfluence === true || options.enable3ChartLiveConfluence === 'true') : true,
     enableVWAP3ChartBypass: options.enableVWAP3ChartBypass !== undefined ? (options.enableVWAP3ChartBypass === true || options.enableVWAP3ChartBypass === 'true') : true,
     alignmentCushionBars: options.alignmentCushionBars !== undefined ? parseInt(options.alignmentCushionBars, 10) : 6,
@@ -352,6 +354,19 @@ function checkPreEntrySafety(side, file, curBar, oppBar, barNifty, t, i, setupNa
 }
 
 /**
+ * Formats Stop Loss provenance note cleanly so risk-capped / trailed SLs don't misreport raw invalidation buffer math.
+ */
+function formatStopLossNote(bufferedSL, rawInvalidation, slBuffer) {
+  if (rawInvalidation != null && Math.abs((rawInvalidation - slBuffer) - bufferedSL) <= 0.10) {
+    return `[Invalidation ₹${rawInvalidation.toFixed(2)} - ${slBuffer.toFixed(2)} pts buffer]`;
+  }
+  if (rawInvalidation != null && bufferedSL > rawInvalidation - slBuffer + 0.10) {
+    return `[Max Risk Cap / Trailed (Raw Zone ₹${rawInvalidation.toFixed(2)})]`;
+  }
+  return `[SL ₹${bufferedSL.toFixed(2)}]`;
+}
+
+/**
  * Evaluates all exit models for an active trade on candle close.
  */
 function evaluateTradeExits(ctx) {
@@ -517,7 +532,7 @@ function evaluateTradeExits(ctx) {
     const preRawInv = activeTrade.invalidationLevel || activeTrade.stopLoss;
     exitTrigger = true;
     activeTrade.targetExitPrice = preBufferedSL;
-    exitReason = `Stop Loss Hit: Price broke below Stop Loss (₹${preBufferedSL.toFixed(2)} [Invalidation ₹${preRawInv.toFixed(2)} - ${preSlBuffer.toFixed(2)} pts buffer]); exited at ₹${preBufferedSL.toFixed(2)}`;
+    exitReason = `Stop Loss Hit: Price broke below Stop Loss (₹${preBufferedSL.toFixed(2)} ${formatStopLossNote(preBufferedSL, preRawInv, preSlBuffer)}); exited at ₹${preBufferedSL.toFixed(2)}`;
   }
 
   // Exit 0: Counter-Breakout Exit (Suppressed during incubation phase)
@@ -585,7 +600,7 @@ function evaluateTradeExits(ctx) {
   if (activeTrade.onlyExitOn9EMA) {
     if (activeTrade.stopLoss && curBar && curBar.low <= bufferedSL) {
       exitTrigger = true;
-      exitReason = `Stop Loss Hit: Price broke below Stop Loss (₹${bufferedSL.toFixed(2)} [Invalidation ₹${rawInvalidation.toFixed(2)} - ${slBuffer.toFixed(2)} pts buffer]); exited at ₹${curBar.close.toFixed(2)}`;
+      exitReason = `Stop Loss Hit: Price broke below Stop Loss (₹${bufferedSL.toFixed(2)} ${formatStopLossNote(bufferedSL, rawInvalidation, slBuffer)}); exited at ₹${curBar.close.toFixed(2)}`;
     } else if (curBar && curBar.ema9 && curBar.close < curBar.ema9 && barsHeld >= 1) {
       exitTrigger = true;
       exitReason = `9 EMA Breakdown Exit: Price closed below 9 EMA (₹${curBar.ema9.toFixed(2)}); exited at ₹${curBar.close.toFixed(2)}`;
@@ -598,7 +613,7 @@ function evaluateTradeExits(ctx) {
       // During incubation cushion (first 18 mins), exit only if candle CLOSES below SL or catastrophic wick > 25 pts
       if (curBar && curBar.close < bufferedSL) {
         exitTrigger = true;
-        exitReason = `Stop Loss Hit: Price closed below Stop Loss (₹${bufferedSL.toFixed(2)} [Invalidation ₹${rawInvalidation.toFixed(2)} - ${slBuffer.toFixed(2)} pts buffer]); exited at ₹${curBar.close.toFixed(2)}`;
+        exitReason = `Stop Loss Hit: Price closed below Stop Loss (₹${bufferedSL.toFixed(2)} ${formatStopLossNote(bufferedSL, rawInvalidation, slBuffer)}); exited at ₹${curBar.close.toFixed(2)}`;
       } else if (curBar && curBar.low < activeTrade.entryPrice - 25.0) {
         exitTrigger = true;
         exitReason = `Catastrophic SL Hit: Price dropped 25+ pts from entry; exited at ₹${curBar.close.toFixed(2)}`;
@@ -607,7 +622,7 @@ function evaluateTradeExits(ctx) {
       if (curBar && curBar.low <= bufferedSL) {
         exitTrigger = true;
         activeTrade.targetExitPrice = bufferedSL;
-        exitReason = `Stop Loss Hit: Price broke below Stop Loss (₹${bufferedSL.toFixed(2)} [Invalidation ₹${rawInvalidation.toFixed(2)} - ${slBuffer.toFixed(2)} pts buffer]); exited at ₹${bufferedSL.toFixed(2)}`;
+        exitReason = `Stop Loss Hit: Price broke below Stop Loss (₹${bufferedSL.toFixed(2)} ${formatStopLossNote(bufferedSL, rawInvalidation, slBuffer)}); exited at ₹${bufferedSL.toFixed(2)}`;
       }
     }
   }
@@ -941,6 +956,60 @@ function evaluateTradeEntries(ctx) {
     return;
   }
 
+  // Setup 20: 3-Chart 9 EMA S1/R1 Flip — Candidate bounces off S1 with fresh 9 EMA green cross while opposite rejects R1 below 9 EMA & Spot aligns on 9 EMA
+  if (opts.enable9EMAS1R1Flip && barNifty && barCE && barPE && prevCE && prevPE && prevNifty) {
+    for (const side of ["CE", "PE"]) {
+      if ((side === "PE" && isStrictBull) || (side === "CE" && isStrictBear)) continue;
+      const curBar = side === "CE" ? barCE : barPE;
+      const prevBar = side === "CE" ? prevCE : prevPE;
+      const oppBar = side === "CE" ? barPE : barCE;
+      const prevOpp = side === "CE" ? prevPE : prevCE;
+      const file = fileForSide(side);
+      if (!curBar.ema9 || !prevBar.ema9 || !oppBar.ema9 || !prevOpp.ema9 || !barNifty.ema9 || !prevNifty.ema9) continue;
+      if (!curBar.s1 || !oppBar.r1) continue;
+
+      const candCrossUp = (prevBar.close <= prevBar.ema9 && curBar.close > curBar.ema9 && curBar.close > curBar.open);
+      const oppRejectBelow9 = (oppBar.close < oppBar.ema9 && oppBar.close < oppBar.open);
+      const spotAligned = (side === "CE") ? (barNifty.close > barNifty.ema9) : (barNifty.close < barNifty.ema9);
+      const candS1Bounce = (Math.min(curBar.low, prevBar.low) <= curBar.s1 + 2.5) && (curBar.close > curBar.s1);
+      const oppR1Reject = (Math.max(oppBar.high, prevOpp.high) >= oppBar.r1 - 2.5) && (oppBar.close < oppBar.r1);
+
+      if (candCrossUp && oppRejectBelow9 && spotAligned && candS1Bounce && oppR1Reject) {
+        const { stopLoss, invalidationLevel } = computeSwingStopLoss(curBar, prevBar, opts);
+        const riskDist = Math.round((curBar.close - stopLoss) * 100) / 100;
+        if (riskDist <= 0 || riskDist > 25.0) continue;
+
+        const safety = checkPreEntrySafety(side, file, curBar, oppBar, barNifty, t, i, "3-Chart 9 EMA S1/R1 Flip", prevBar, opts, state);
+        if (!safety.allowed) {
+          if (recordSkip && safety.skipReason) recordSkip(safety, side, file, curBar.close, t);
+          continue;
+        }
+
+        const oppSide = side === "CE" ? "PE" : "CE";
+        state.activeTrade = {
+          side,
+          strike: cleanStrikeName(file),
+          file,
+          entryTime: t,
+          entryIndex: i,
+          entryPrice: curBar.close,
+          signalHigh: curBar.high,
+          stopLoss,
+          invalidationLevel,
+          signalCandleLow: null,
+          signalLowTime: null,
+          maxHigh: curBar.close,
+          minLow: curBar.close,
+          is3ChartAligned: true,
+          isConfluenceTrade: true,
+          reasonShort: "3-Chart 9 EMA S1/R1 Flip",
+          reasoning: `🎯 Trigger: Setup 20 3-Chart 9 EMA S1/R1 Flip — All 3 charts aligned across 9 EMA while ${side} bounced off daily S1 (₹${curBar.s1.toFixed(2)}, 2-bar low ₹${Math.min(curBar.low, prevBar.low).toFixed(2)}) and ${oppSide} rejected daily R1 (₹${oppBar.r1.toFixed(2)}) below 9 EMA (Entered @ ₹${curBar.close.toFixed(2)}, SL @ ₹${stopLoss.toFixed(2)} [Swing Low ₹${invalidationLevel.toFixed(2)} - ${(opts.slBuffer ?? 2.50).toFixed(2)} buffer, Risk: ${riskDist.toFixed(2)} pts])`
+        };
+        return;
+      }
+    }
+  }
+
   // Setup 0: Persistent Buy Zone Bounce Entry (C1: First unbroken zone + true pullback + 1st attempt only, 09:50–14:30, >= 9 EMA - 10 pts)
   if (opts.enableBuyZoneBounce && state.buyZones && t >= opts.buyZoneBounceStartTime && t <= opts.buyZoneBounceEndTime) {
     for (const side of ["CE", "PE"]) {
@@ -1101,16 +1170,38 @@ function evaluateTradeEntries(ctx) {
             }
           }
 
-          // Step 4: Execution Trigger: Candle close strictly above ceiling
+          // Step 4: Execution Trigger: Candle close strictly above ceiling + Spot 9 EMA & VWAP trend alignment
           const breakoutConfirmed = targetBar.close > state.pendingSellZoneBreakout.ceiling;
           const spotAligned = pSide === "CE"
             ? (spotBar.close > (spotBar.ema9 || spotBar.open))
             : (spotBar.close < (spotBar.ema9 || spotBar.open));
+          const spotVwapAligned = !opts.enableSetup18SpotVWAPGuard || !spotBar.vwap || (
+            pSide === "CE" ? (spotBar.close > spotBar.vwap) : (spotBar.close < spotBar.vwap)
+          );
 
-          if (breakoutConfirmed && spotAligned) {
+          if (breakoutConfirmed && spotAligned && !spotVwapAligned) {
+            if (recordSkip && !state.pendingSellZoneBreakout.vwapSkipLogged) {
+              state.pendingSellZoneBreakout.vwapSkipLogged = true;
+              const oppDir = pSide === "CE" ? "below" : "above";
+              recordSkip(
+                {
+                  skipReason: `Setup 18 Spot VWAP Alignment: Spot (₹${spotBar.close.toFixed(2)}) trading ${oppDir} VWAP (₹${spotBar.vwap.toFixed(2)}) — ${pSide} Sell Zone breakout held back`,
+                  reasoning: `🛡️ Filtered: Setup 18 Spot VWAP Alignment — ${pSide} cleared ceiling (₹${state.pendingSellZoneBreakout.ceiling.toFixed(2)}) at ₹${targetBar.close.toFixed(2)}, but Nifty Spot (₹${spotBar.close.toFixed(2)}) is still ${oppDir} intraday VWAP (₹${spotBar.vwap.toFixed(2)}). Waiting for VWAP confirmation.`
+                },
+                pSide,
+                state.pendingSellZoneBreakout.file,
+                targetBar.close,
+                t
+              );
+            }
+          }
+
+          if (breakoutConfirmed && spotAligned && spotVwapAligned) {
             const entryPrice = targetBar.close;
             const stopLoss = Math.min(targetBar.low, state.pendingSellZoneBreakout.signalLow);
-            const slDist = entryPrice - stopLoss;
+            const slBuf = opts.slBuffer !== undefined ? opts.slBuffer : 2.50;
+            const bufferedSL = stopLoss - slBuf;
+            const slDist = entryPrice - bufferedSL;
             const barsElapsed = i - state.pendingSellZoneBreakout.signalIndex;
             const file = state.pendingSellZoneBreakout.file;
             const ceilingVal = state.pendingSellZoneBreakout.ceiling;
@@ -1130,8 +1221,8 @@ function evaluateTradeEntries(ctx) {
               isShortStopBreakoutTrade: isShortStop,
               reasonShort: isShortStop ? "CE Short Stop Breakout" : "Sell Zone Ceiling Breakout",
               reasoning: isShortStop
-                ? `🎯 Trigger: Setup 18B CE Short Stop Breakout — Reclaimed CE Short Stop (₹${ceilingVal.toFixed(2)}) within ${barsElapsed} bars (${barsElapsed * 3}m) (Entered @ ₹${entryPrice.toFixed(2)}, Protected SL @ ₹${stopLoss.toFixed(2)} [Cleared CE Short Stop ₹${ceilingVal.toFixed(2)} - 2.50 buffer, Risk: ${slDist.toFixed(2)} pts])`
-                : `🎯 Trigger: Setup 18 Sell Zone Ceiling Breakout — Reclaimed Sell Zone ceiling (₹${ceilingVal.toFixed(2)}) within ${barsElapsed} bars (${barsElapsed * 3}m) (Entered @ ₹${entryPrice.toFixed(2)}, Protected SL @ ₹${stopLoss.toFixed(2)} [Cleared Ceiling ₹${ceilingVal.toFixed(2)} - 2.50 buffer, Risk: ${slDist.toFixed(2)} pts])`
+                ? `🎯 Trigger: Setup 18B CE Short Stop Breakout — Reclaimed CE Short Stop (₹${ceilingVal.toFixed(2)}) within ${barsElapsed} bars (${barsElapsed * 3}m) (Entered @ ₹${entryPrice.toFixed(2)}, Protected SL @ ₹${bufferedSL.toFixed(2)} [Invalidation ₹${stopLoss.toFixed(2)} - ${slBuf.toFixed(2)} buffer, Risk: ${slDist.toFixed(2)} pts])`
+                : `🎯 Trigger: Setup 18 Sell Zone Ceiling Breakout — Reclaimed Sell Zone ceiling (₹${ceilingVal.toFixed(2)}) within ${barsElapsed} bars (${barsElapsed * 3}m) (Entered @ ₹${entryPrice.toFixed(2)}, Protected SL @ ₹${bufferedSL.toFixed(2)} [Invalidation ₹${stopLoss.toFixed(2)} - ${slBuf.toFixed(2)} buffer, Risk: ${slDist.toFixed(2)} pts])`
             };
 
             // Only clear the active static Sell Zone when its own Sell Zone ceiling breaks (not on CE Short Stop breakout)

@@ -292,7 +292,7 @@ function loadWebhookTimingMap(dataDir, dayKey) {
  * - 2026-10-01: Open 22,558 -> Ref 22,600 -> CE: 22400, 22300 | PE: 22800, 22900
  */
 // Helper: resolve option file dynamically based on existing files in chartsDir (including subdirectories like October-expiry)
-function resolveOptionFile(chartsDir, fileOrStrike) {
+function resolveOptionFile(chartsDir, fileOrStrike, dayKey = null) {
   if (fs.existsSync(path.join(chartsDir, fileOrStrike))) return fileOrStrike;
   if (fs.existsSync(path.join(chartsDir, '..', 'data', fileOrStrike))) return path.join('..', 'data', fileOrStrike);
   const match = fileOrStrike.match(/([CP])(\d+)/i) || fileOrStrike.match(/(\d+)\s*([CP]E)/i);
@@ -309,6 +309,14 @@ function resolveOptionFile(chartsDir, fileOrStrike) {
     try {
       const files = fs.readdirSync(chartsDir);
       const matches = files.filter(f => targetPattern.test(f)).sort().reverse();
+      if (matches.length > 1 && dayKey) {
+        let best = null, bestCount = 0;
+        for (const m of matches) {
+          const cnt = fs.readFileSync(path.join(chartsDir, m), 'utf8').split('\n').filter(l => l.startsWith(dayKey)).length;
+          if (cnt > bestCount) { bestCount = cnt; best = m; }
+        }
+        if (best) return best;
+      }
       if (matches.length > 0) return matches[0];
     } catch (e) { }
   }
@@ -753,6 +761,14 @@ const SINGLE_PRIMARY_ASSIGNMENTS = {
     refStrike: 25450,
     CE: ['NSE_NIFTY261229C25300, 3.csv'],
     PE: ['NSE_NIFTY261229P25700, 3.csv']
+  },
+  '2026-12-28': {
+    dayLabel: 'Monday, Dec 28',
+    niftyOpen: 25282.80,
+    refStrike: 25300,
+    SPOT: ['NSE_NIFTY, 3 (22).csv'],
+    CE: ['NSE_NIFTY261229C25000, 3 (1).csv'],
+    PE: ['NSE_NIFTY261229P25500, 3 (1).csv']
   }
 };
 
@@ -1162,6 +1178,14 @@ const MULTI_STRIKE_ASSIGNMENTS = {
     refStrike: 25450,
     CE: ['NSE_NIFTY261229C25300, 3.csv'],
     PE: ['NSE_NIFTY261229P25700, 3.csv']
+  },
+  '2026-12-28': {
+    dayLabel: 'Monday, Dec 28',
+    niftyOpen: 25282.80,
+    refStrike: 25300,
+    SPOT: ['NSE_NIFTY, 3 (22).csv'],
+    CE: ['NSE_NIFTY261229C25000, 3 (1).csv'],
+    PE: ['NSE_NIFTY261229P25500, 3 (1).csv']
   }
 };
 
@@ -1207,12 +1231,29 @@ function resolveNiftyPath(chartsDir, dayKey) {
     'NSE_NIFTY, 3 (1).csv',
     'NSE_NIFTY, 3.csv'
   ];
+  const dynamicCandidates = [];
+  if (dayKey && dayKey > '2026-12-24') {
+    for (const dir of searchDirs) {
+      if (!fs.existsSync(dir)) continue;
+      for (const f of fs.readdirSync(dir)) {
+        if (/^NSE_NIFTY, 3( \(\d+\))?\.csv$/i.test(f) && !candidates.includes(f) && !dynamicCandidates.includes(f)) {
+          dynamicCandidates.push(f);
+        }
+      }
+    }
+    dynamicCandidates.sort((a, b) => {
+      const na = parseInt((a.match(/\((\d+)\)/) || [0, 0])[1], 10);
+      const nb = parseInt((b.match(/\((\d+)\)/) || [0, 0])[1], 10);
+      return nb - na;
+    });
+  }
+  const allCandidates = [...dynamicCandidates, ...candidates];
   if (dayKey) {
     let bestFile = null;
     let maxBars = 0;
     for (const dir of searchDirs) {
       if (!fs.existsSync(dir)) continue;
-      for (const c of candidates) {
+      for (const c of allCandidates) {
         const p = path.join(dir, c);
         if (fs.existsSync(p)) {
           const lines = fs.readFileSync(p, 'utf8').split('\n');
@@ -1240,10 +1281,12 @@ function runConfluenceDay(dayKey, dayCfg, options = {}) {
   const chartsDir = options.chartsDir;
   const opts = rules.normalizeOptions({ ...options, chartsDir });
 
-  const niftyPath = resolveNiftyPath(chartsDir, dayKey);
+  const niftyPath = (dayCfg.SPOT && dayCfg.SPOT[0])
+    ? path.join(chartsDir, dayCfg.SPOT[0])
+    : resolveNiftyPath(chartsDir, dayKey);
   let niftyBars = (niftyPath && fs.existsSync(niftyPath)) ? parseCSV(fs.readFileSync(niftyPath, "utf8")).filter(b => b.day === dayKey) : [];
-  const ceFile = resolveOptionFile(chartsDir, dayCfg.CE[0]);
-  const peFile = resolveOptionFile(chartsDir, dayCfg.PE[0]);
+  const ceFile = resolveOptionFile(chartsDir, dayCfg.CE[0], dayKey);
+  const peFile = resolveOptionFile(chartsDir, dayCfg.PE[0], dayKey);
   const cePath = path.join(chartsDir, ceFile);
   const pePath = path.join(chartsDir, peFile);
   let ceBars = fs.existsSync(cePath) ? parseCSV(fs.readFileSync(cePath, "utf8")).filter(b => b.day === dayKey) : [];
